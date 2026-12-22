@@ -61,9 +61,17 @@ export interface SupplementConfig {
   label: string
 }
 
+export interface AdaptiveMeta {
+  snoozed_until?: string | null
+  dismissed_signature?: string | null
+  last_applied_at?: string | null
+  last_applied_delta_kcal?: number | null
+}
+
 export interface ProfileCustomMeasures {
   supplements?: SupplementConfig[]
   measures?: Partial<CustomMeasures>
+  adaptive?: AdaptiveMeta
   [key: string]: unknown
 }
 

@@ -7,6 +7,7 @@ import type {
   DietFood,
   DietProfile,
   DietRecipe,
+  DietScanMemory,
   FoodState,
   FoodUnit,
   MealSlot,
@@ -533,4 +534,302 @@ export async function deleteEntryById(
     .eq('user_id', userId)
 
   if (error) throw error
+}
+
+// ============================================================================
+// Phase 4: Paginated Analytics, History Search, Full Export & Protected Reset
+// ============================================================================
+
+const PAGE_SIZE = 1000
+
+/** Fetches ALL entries in [startDate, endDate] with pagination (never truncates at 1000). */
+export async function fetchEntriesInRange(
+  userId: string,
+  startDate: string,
+  endDate: string,
+): Promise<DietEntry[]> {
+  const client = requireClient()
+  const all: DietEntry[] = []
+  let from = 0
+
+  while (true) {
+    const { data, error } = await client
+      .from('diet_entries')
+      .select('*')
+      .eq('user_id', userId)
+      .gte('log_date', startDate)
+      .lte('log_date', endDate)
+      .order('log_date', { ascending: true })
+      .order('sort_order', { ascending: true })
+      .range(from, from + PAGE_SIZE - 1)
+
+    if (error) throw error
+    const rows = data ?? []
+    for (const row of rows) {
+      all.push(normalizeEntryRow(row as Record<string, unknown>))
+    }
+    if (rows.length < PAGE_SIZE) break
+    from += PAGE_SIZE
+  }
+
+  return all
+}
+
+/** Fetches ALL daily logs in [startDate, endDate] with pagination. */
+export async function fetchDailyLogsInRange(
+  userId: string,
+  startDate: string,
+  endDate: string,
+): Promise<DietDailyLog[]> {
+  const client = requireClient()
+  const all: DietDailyLog[] = []
+  let from = 0
+
+  while (true) {
+    const { data, error } = await client
+      .from('diet_daily_logs')
+      .select('*')
+      .eq('user_id', userId)
+      .gte('log_date', startDate)
+      .lte('log_date', endDate)
+      .order('log_date', { ascending: true })
+      .range(from, from + PAGE_SIZE - 1)
+
+    if (error) throw error
+    const rows = data ?? []
+    for (const row of rows) {
+      all.push({
+        ...(row as DietDailyLog),
+        day_type: row.day_type === 'rest' ? 'rest' : 'workout',
+        water_ml: safeNum(row.water_ml),
+        bodyweight_kg:
+          row.bodyweight_kg !== null && row.bodyweight_kg !== undefined
+            ? Number(row.bodyweight_kg)
+            : null,
+        supplements_done:
+          row.supplements_done && typeof row.supplements_done === 'object'
+            ? (row.supplements_done as Record<string, boolean>)
+            : {},
+        daily_note: typeof row.daily_note === 'string' ? row.daily_note : null,
+      })
+    }
+    if (rows.length < PAGE_SIZE) break
+    from += PAGE_SIZE
+  }
+
+  return all
+}
+
+/** Fetches recent weigh-ins strictly before `beforeDate` so EMA starts cleanly on 7D/30D views. */
+export async function fetchEarlierWeighIns(
+  userId: string,
+  beforeDate: string,
+  limit = 60,
+): Promise<Array<{ date: string; kg: number }>> {
+  const client = requireClient()
+  const { data, error } = await client
+    .from('diet_daily_logs')
+    .select('log_date, bodyweight_kg')
+    .eq('user_id', userId)
+    .lt('log_date', beforeDate)
+    .not('bodyweight_kg', 'is', null)
+    .order('log_date', { ascending: false })
+    .limit(limit)
+
+  if (error) throw error
+  return (data ?? [])
+    .filter((row) => row.bodyweight_kg !== null && Number.isFinite(Number(row.bodyweight_kg)))
+    .map((row) => ({
+      date: String(row.log_date),
+      kg: Number(row.bodyweight_kg),
+    }))
+    .reverse()
+}
+
+export interface HistorySearchHit {
+  id: string
+  log_date: string
+  kind: 'entry' | 'note'
+  title: string
+  subtitle: string
+  calories?: number
+}
+
+/** Searches past entries and daily notes in paginated batches of 30. */
+export async function searchHistory(params: {
+  userId: string
+  query: string
+  offset: number
+  limit?: number
+}): Promise<{ hits: HistorySearchHit[]; hasMore: boolean }> {
+  const client = requireClient()
+  const limit = params.limit ?? 30
+  const trimmed = params.query.trim().replace(/[,%]/g, '')
+  if (!trimmed) return { hits: [], hasMore: false }
+
+  const pattern = `%${trimmed}%`
+
+  const [entryRes, noteRes] = await Promise.all([
+    client
+      .from('diet_entries')
+      .select('id, log_date, meal_slot, title, quantity, unit, is_eaten, source_tag, nutrients')
+      .eq('user_id', params.userId)
+      .or(`title.ilike.${pattern},meal_slot.ilike.${pattern},source_tag.ilike.${pattern}`)
+      .order('log_date', { ascending: false })
+      .range(params.offset, params.offset + limit - 1),
+    client
+      .from('diet_daily_logs')
+      .select('id, log_date, day_type, daily_note')
+      .eq('user_id', params.userId)
+      .ilike('daily_note', pattern)
+      .order('log_date', { ascending: false })
+      .range(params.offset, params.offset + limit - 1),
+  ])
+
+  if (entryRes.error) throw entryRes.error
+  if (noteRes.error) throw noteRes.error
+
+  const hits: HistorySearchHit[] = []
+  for (const row of entryRes.data ?? []) {
+    const n = normalizeNutrients(row.nutrients as Record<string, number> | undefined)
+    hits.push({
+      id: `e:${row.id}`,
+      log_date: String(row.log_date),
+      kind: 'entry',
+      title: String(row.title),
+      subtitle: `${row.meal_slot} · ${row.quantity} ${row.unit}${row.is_eaten ? '' : ' · Planned'}`,
+      calories: n.calories,
+    })
+  }
+  for (const row of noteRes.data ?? []) {
+    hits.push({
+      id: `n:${row.id}`,
+      log_date: String(row.log_date),
+      kind: 'note',
+      title: String(row.daily_note ?? ''),
+      subtitle: `Daily note · ${row.day_type}`,
+    })
+  }
+
+  hits.sort((a, b) => b.log_date.localeCompare(a.log_date))
+  const hasMore =
+    (entryRes.data?.length ?? 0) === limit || (noteRes.data?.length ?? 0) === limit
+
+  return { hits, hasMore }
+}
+
+/** Fetches ALL user entries across all dates with pagination (for CSV/JSON exports). */
+export async function fetchAllUserEntriesPaginated(
+  userId: string,
+): Promise<DietEntry[]> {
+  const client = requireClient()
+  const all: DietEntry[] = []
+  let from = 0
+
+  while (true) {
+    const { data, error } = await client
+      .from('diet_entries')
+      .select('*')
+      .eq('user_id', userId)
+      .order('log_date', { ascending: true })
+      .order('sort_order', { ascending: true })
+      .range(from, from + PAGE_SIZE - 1)
+
+    if (error) throw error
+    const rows = data ?? []
+    for (const row of rows) {
+      all.push(normalizeEntryRow(row as Record<string, unknown>))
+    }
+    if (rows.length < PAGE_SIZE) break
+    from += PAGE_SIZE
+  }
+
+  return all
+}
+
+/** Fetches ALL user daily logs across all dates with pagination (for CSV/JSON exports). */
+export async function fetchAllUserDailyLogsPaginated(
+  userId: string,
+): Promise<DietDailyLog[]> {
+  const client = requireClient()
+  const all: DietDailyLog[] = []
+  let from = 0
+
+  while (true) {
+    const { data, error } = await client
+      .from('diet_daily_logs')
+      .select('*')
+      .eq('user_id', userId)
+      .order('log_date', { ascending: true })
+      .range(from, from + PAGE_SIZE - 1)
+
+    if (error) throw error
+    const rows = data ?? []
+    for (const row of rows) {
+      all.push({
+        ...(row as DietDailyLog),
+        day_type: row.day_type === 'rest' ? 'rest' : 'workout',
+        water_ml: safeNum(row.water_ml),
+        bodyweight_kg:
+          row.bodyweight_kg !== null && row.bodyweight_kg !== undefined
+            ? Number(row.bodyweight_kg)
+            : null,
+        supplements_done:
+          row.supplements_done && typeof row.supplements_done === 'object'
+            ? (row.supplements_done as Record<string, boolean>)
+            : {},
+        daily_note: typeof row.daily_note === 'string' ? row.daily_note : null,
+      })
+    }
+    if (rows.length < PAGE_SIZE) break
+    from += PAGE_SIZE
+  }
+
+  return all
+}
+
+export async function fetchAllUserScanMemory(
+  userId: string,
+): Promise<DietScanMemory[]> {
+  const client = requireClient()
+  const { data, error } = await client
+    .from('diet_scan_memory')
+    .select('*')
+    .eq('user_id', userId)
+
+  if (error) throw error
+  return (data ?? []) as DietScanMemory[]
+}
+
+/**
+ * Erases ONLY the current user's personal PlateLog data.
+ * NEVER touches global diet_foods (user_id IS NULL), diet_allowed_users, or non-diet_ tables.
+ */
+export async function resetUserAccountData(
+  userId: string,
+  includeProfile: boolean,
+): Promise<void> {
+  const client = requireClient()
+  const tables = [
+    'diet_entries',
+    'diet_daily_logs',
+    'diet_default_plans',
+    'diet_recipes',
+    'diet_foods',
+    'diet_scan_usage',
+    'diet_scan_memory',
+  ] as const
+
+  for (const table of tables) {
+    const { error } = await client.from(table).delete().eq('user_id', userId)
+    if (error) throw error
+  }
+
+  if (includeProfile) {
+    const { error } = await client
+      .from('diet_profiles')
+      .delete()
+      .eq('user_id', userId)
+    if (error) throw error
+  }
 }

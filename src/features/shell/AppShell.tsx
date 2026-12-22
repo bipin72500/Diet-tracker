@@ -29,8 +29,10 @@ import { FoodLibrarySheet } from '../foods/FoodLibrarySheet'
 import { FoodPickerSheet, type FoodPickResult } from '../foods/FoodPickerSheet'
 import { RecipeBuilderSheet } from '../foods/RecipeBuilderSheet'
 import { SmartDefaultsSheet } from '../foods/SmartDefaultsSheet'
+import { DataBackupSheet } from '../profile/DataBackupSheet'
 import { DefaultPlanSheet } from '../profile/DefaultPlanSheet'
 import { ProfileEditorSheet } from '../profile/ProfileEditorSheet'
+import { ResetDataSheet } from '../profile/ResetDataSheet'
 import { ProfileTab } from './ProfileTab'
 import { ProgressTab } from './ProgressTab'
 import { TodayTab, type TodayTabHandle } from './TodayTab'
@@ -58,6 +60,8 @@ export function AppShell({ session }: AppShellProps) {
   const [planSheetOpen, setPlanSheetOpen] = useState(false)
   const [librarySheetOpen, setLibrarySheetOpen] = useState(false)
   const [smartDefaultsOpen, setSmartDefaultsOpen] = useState(false)
+  const [backupSheetOpen, setBackupSheetOpen] = useState(false)
+  const [resetSheetOpen, setResetSheetOpen] = useState(false)
 
   // Custom Food / Recipe Builder sheets (shared across Picker + Library)
   const [customFoodOpen, setCustomFoodOpen] = useState(false)
@@ -262,7 +266,18 @@ export function AppShell({ session }: AppShellProps) {
             />
           )}
 
-          {activeTab === 'progress' && <ProgressTab />}
+          {activeTab === 'progress' && (
+            <ProgressTab
+              userId={userId}
+              profile={profile}
+              onProfileUpdated={setProfile}
+              onOpenDateInToday={(dateKey) => {
+                setSelectedDate(dateKey)
+                setActiveTab('today')
+              }}
+              onShowToast={showToast}
+            />
+          )}
 
           {activeTab === 'profile' && (
             <ProfileTab
@@ -276,6 +291,8 @@ export function AppShell({ session }: AppShellProps) {
               onOpenDefaultPlan={() => setPlanSheetOpen(true)}
               onOpenFoodLibrary={() => setLibrarySheetOpen(true)}
               onOpenSmartDefaults={() => setSmartDefaultsOpen(true)}
+              onOpenBackup={() => setBackupSheetOpen(true)}
+              onOpenReset={() => setResetSheetOpen(true)}
               onSignOut={() => {
                 void session.signOut()
               }}
@@ -513,6 +530,35 @@ export function AppShell({ session }: AppShellProps) {
           })
         }}
         onDeleted={handleRecipeDeleted}
+      />
+
+      <DataBackupSheet
+        open={backupSheetOpen}
+        userId={userId}
+        profile={profile}
+        onClose={() => setBackupSheetOpen(false)}
+        onExported={(message) => {
+          showToast({ id: generateId(), message })
+        }}
+      />
+
+      <ResetDataSheet
+        open={resetSheetOpen}
+        userId={userId}
+        onClose={() => setResetSheetOpen(false)}
+        onResetComplete={(includedProfile) => {
+          setDefaultPlans([])
+          setRecipes([])
+          setFoods((prev) => prev.filter((f) => f.user_id === null))
+          setRecentFreq({})
+          if (includedProfile) setProfile(null)
+          setSelectedDate(getLocalDateKey())
+          setActiveTab('today')
+          showToast({
+            id: generateId(),
+            message: 'Account data reset cleanly',
+          })
+        }}
       />
     </div>
   )

@@ -2,11 +2,13 @@ import {
   BookOpen,
   CalendarRange,
   ChevronRight,
+  Download,
   LogOut,
   Pill,
   Scale,
   ShieldCheck,
   SlidersHorizontal,
+  Trash2,
 } from 'lucide-react'
 import { ThemeToggle } from '../../components/ThemeToggle'
 import { extractSupplements } from '../../lib/data'
@@ -31,6 +33,8 @@ interface ProfileTabProps {
   onOpenDefaultPlan: () => void
   onOpenFoodLibrary: () => void
   onOpenSmartDefaults: () => void
+  onOpenBackup: () => void
+  onOpenReset: () => void
   onSignOut: () => void
 }
 
@@ -45,6 +49,8 @@ export function ProfileTab({
   onOpenDefaultPlan,
   onOpenFoodLibrary,
   onOpenSmartDefaults,
+  onOpenBackup,
+  onOpenReset,
   onSignOut,
 }: ProfileTabProps) {
   const customFoodCount = foods.filter((f) => f.user_id !== null).length
@@ -254,6 +260,51 @@ export function ProfileTab({
                 {supplements.length > 0
                   ? supplements.map((s) => s.label).join(', ')
                   : 'None configured (hidden on Today)'}
+              </p>
+            </div>
+          </div>
+          <ChevronRight className="h-4 w-4 text-[var(--text-muted)]" />
+        </button>
+      </section>
+
+      {/* Data & Backup card */}
+      <section className="theme-transition divide-y divide-[var(--border)] rounded-3xl border border-[var(--border)] bg-[var(--surface)]">
+        <button
+          type="button"
+          onClick={onOpenBackup}
+          className="flex w-full items-center justify-between gap-3 rounded-t-3xl p-4 text-left transition-colors hover:bg-[var(--surface-subtle)]"
+        >
+          <div className="flex items-center gap-3">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--surface-elevated)] text-[var(--text-secondary)]">
+              <Download className="h-4 w-4" />
+            </span>
+            <div>
+              <p className="text-sm font-semibold text-[var(--text-primary)]">
+                Export CSV &amp; JSON Backup
+              </p>
+              <p className="text-[11px] text-[var(--text-secondary)]">
+                Paginated full ownership export
+              </p>
+            </div>
+          </div>
+          <ChevronRight className="h-4 w-4 text-[var(--text-muted)]" />
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenReset}
+          className="flex w-full items-center justify-between gap-3 rounded-b-3xl p-4 text-left transition-colors hover:bg-[var(--warn-soft)]/50"
+        >
+          <div className="flex items-center gap-3">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--warn-soft)] text-[var(--warn)]">
+              <Trash2 className="h-4 w-4" />
+            </span>
+            <div>
+              <p className="text-sm font-semibold text-[var(--text-primary)]">
+                Reset account data
+              </p>
+              <p className="text-[11px] text-[var(--text-secondary)]">
+                Protected by DELETE confirmation
               </p>
             </div>
           </div>

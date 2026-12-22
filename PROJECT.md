@@ -68,6 +68,11 @@
 - **`diet_profiles.custom_measures.supplements`:** Optional array of `{ id: string; label: string }`. Today only renders quick-tick chips when at least one supplement is configured; ticks persist in `diet_daily_logs.supplements_done` keyed by supplement `id`.
 - **`diet_profiles.custom_measures.measures`:** Optional partial `CustomMeasures` object (merged safely with `supplements` so neither overwrites the other):
   `{ katori_g: 150, bowl_g: 200, plate_g: 300, glass_ml: 250, cup_ml: 200, roti_g: 35, scoop_g: 30, tbsp_ml: 15, tsp_ml: 5 }` (defaults in `src/lib/foodUnits.ts`).
+- **`diet_profiles.custom_measures.adaptive`:** Optional metadata merged safely without wiping `supplements` or `measures`:
+  `{ snoozed_until?: string | null, dismissed_signature?: string | null, last_applied_at?: string | null, last_applied_delta_kcal?: number | null }`.
+- **Day Completeness Rules (`src/lib/analytics.ts`):** `missing` (0 eaten entries — never zero-filled); `partial` (eaten kcal `< 45%` of day target, or `1` entry `< 350 kcal` when target `>= 1200`; fallback without profile: complete if `>= 2` entries or `>= 600 kcal`); `complete` powers averages and adaptive TDEE.
+- **EMA & Adaptive TDEE (`src/lib/analytics.ts`, `src/lib/adaptiveEngine.ts`):** Gap-aware EMA `alpha = 0.12` (`effectiveAlpha = 1 - (1 - alpha)^dt`); OLS slope over up to 28d (`>= 7d` span, `>= 4` weigh-ins); `KCAL_PER_KG_APPROX = 7700`; shrinkage blend `w = confidence * 0.85` toward `priorTdee` with observed clamped to `±600 kcal`; suggestion gate `>= 10d` span, `>= 5` weigh-ins, `>= 8` complete days; deadband `75 kcal/day`; step clamp `±100..±200 kcal/day` (conservative for `age < 18`).
+- **JSON Export Schema v1 (`src/lib/exportData.ts`):** `platelog-backup-YYYY-MM-DD.json` (local IST date) containing `{ schema_version: 1, exported_at, local_date, profile, personal_foods, recipes, default_plans, daily_logs, entries, scan_memory }`. CSV exports use RFC-4180 escaping with UTF-8 BOM and paginated fetching (`PAGE_SIZE = 1000`).
 - **`diet_foods.units` schema:** Array of `{ label: string; grams: number; is_default?: boolean; calibration_key?: CalibrationKey }`. When `calibration_key` is present, `resolveUnitGrams()` applies the user's calibrated household measure.
 - **Starter Food Seed:** `supabase/seed_indian_foods.sql` seeds 124 global rows (`user_id = NULL`, `source = 'indian_starter'`) with deterministic UUIDs and `ON CONFLICT (id) DO NOTHING`.
 - **Silent Oil Auto-Estimate (`src/lib/oilEstimate.ts`):** Tiers `none | dry | gravy | rich` (approximate internal baseline: `~45 kcal` and `~5g fat` per `1 tsp` / `~5g` oil). Raw, boiled, liquid, dairy, fruits, nuts, and pure fats use `none` to prevent double-counting. Scales gently around `~180g` with higher baseline when `is_outside = true` (`Bahar ka`).
@@ -79,8 +84,8 @@
 1. **Phase 1 (Complete):** Foundation, UI shell, invite-only auth, `diet_` Supabase schema, PWA & `netlify.toml`
 2. **Phase 2 (Complete):** Profile stats, auto Workout/Rest targets, Today hero dashboard, pre-filled plan, Planned/Eaten tick, inline edit, auto-save & UUID guard
 3. **Phase 3 (Complete):** 3-layer manual food engine (Indian starter DB + Hinglish + Open Food Facts/USDA + dynamic units + silent oil auto-estimate + recipes + Smart Defaults)
-4. **Phase 4 (Next):** Progress charts (7D/30D/90D, no zero-fill), bodyweight adaptive suggestion, history search, CSV/JSON backup & protected reset
-5. **Phase 5:** 5-layer Smart Photo Scan + free barcode lookup + modular Netlify Function + temporary photo pins + 1-line patch bar + self-learning memory
+4. **Phase 4 (Complete):** Progress charts (7D/30D/90D, no zero-fill), EMA trend weight, adaptive TDEE & suggestion, smart insights, history search, CSV/JSON backup & protected reset
+5. **Phase 5 (Next):** 5-layer Smart Photo Scan + free barcode lookup + modular Netlify Function + temporary photo pins + 1-line patch bar + self-learning memory
 6. **Phase 6:** Final audit, skeletons, offline/error states, build check, Netlify env & PWABuilder check
 
 ## Local Dev & Deployment Notes
