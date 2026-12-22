@@ -1,0 +1,98 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --color-emerald-accent: #10b981;
+  --color-amber-warn: #f59e0b;
+}
+
+:root,
+html.dark {
+  color-scheme: dark;
+  --bg: #0b0d10;
+  --surface: #14171c;
+  --surface-elevated: #1b1f26;
+  --surface-subtle: #111419;
+  --border: rgba(255, 255, 255, 0.06);
+  --border-strong: rgba(255, 255, 255, 0.12);
+  --text-primary: #f3f4f6;
+  --text-secondary: #9aa2ae;
+  --text-muted: #6c7480;
+  --accent: #10b981;
+  --accent-soft: rgba(16, 185, 129, 0.12);
+  --accent-text: #34d399;
+  --warn: #f59e0b;
+  --warn-soft: rgba(245, 158, 11, 0.12);
+  --backdrop: rgba(4, 6, 9, 0.68);
+  --shadow-fab: 0 10px 28px -6px rgba(16, 185, 129, 0.42), 0 4px 12px rgba(0, 0, 0, 0.45);
+  --shadow-sheet: 0 -16px 48px rgba(0, 0, 0, 0.55);
+}
+
+html.light {
+  color-scheme: light;
+  --bg: #f7f7f5;
+  --surface: #ffffff;
+  --surface-elevated: #f1f1ed;
+  --surface-subtle: #fafaf8;
+  --border: rgba(15, 23, 42, 0.08);
+  --border-strong: rgba(15, 23, 42, 0.14);
+  --text-primary: #111315;
+  --text-secondary: #565c66;
+  --text-muted: #7a818c;
+  --accent: #10b981;
+  --accent-soft: rgba(16, 185, 129, 0.11);
+  --accent-text: #059669;
+  --warn: #f59e0b;
+  --warn-soft: rgba(245, 158, 11, 0.14);
+  --backdrop: rgba(15, 23, 42, 0.36);
+  --shadow-fab: 0 10px 24px -6px rgba(16, 185, 129, 0.45), 0 4px 12px rgba(15, 23, 42, 0.12);
+  --shadow-sheet: 0 -12px 40px rgba(15, 23, 42, 0.14);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    min-height: 100%;
+    background-color: var(--bg);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    margin: 0;
+    transition: background-color 220ms ease, color 220ms ease;
+    overscroll-behavior-y: none;
+  }
+
+  button,
+  a,
+  input,
+  select,
+  textarea {
+    font-family: inherit;
+  }
+
+  *:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+.theme-transition {
+  transition: background-color 220ms ease, color 220ms ease, border-color 220ms ease;
+}
+
+.pb-safe {
+  padding-bottom: max(env(safe-area-inset-bottom, 0px), 12px);
+}
+
+.pt-safe {
+  padding-top: max(env(safe-area-inset-top, 0px), 10px);
+}

@@ -1,0 +1,174 @@
+import { X } from 'lucide-react'
+import {
+  useEffect,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from 'react'
+
+interface BottomSheetProps {
+  open: boolean
+  onClose: () => void
+  title: string
+  subtitle?: string
+  children: ReactNode
+}
+
+const DISMISS_THRESHOLD_PX = 88
+
+export function BottomSheet({
+  open,
+  onClose,
+  title,
+  subtitle,
+  children,
+}: BottomSheetProps) {
+  const [mounted, setMounted] = useState(open)
+  const [visible, setVisible] = useState(false)
+  const [dragOffset, setDragOffset] = useState(0)
+  const [dragging, setDragging] = useState(false)
+  const dragStartY = useRef<number | null>(null)
+  const panelRef = useRef<HTMLDivElement | null>(null)
+
+  if (open && !mounted) {
+    setMounted(true)
+    setDragOffset(0)
+  }
+
+  useEffect(() => {
+    if (open) {
+      const raf = requestAnimationFrame(() => setVisible(true))
+      return () => cancelAnimationFrame(raf)
+    }
+    const raf = requestAnimationFrame(() => {
+      setVisible(false)
+      setDragOffset(0)
+    })
+    const timer = window.setTimeout(() => setMounted(false), 240)
+    return () => {
+      cancelAnimationFrame(raf)
+      window.clearTimeout(timer)
+    }
+  }, [open])
+
+  useEffect(() => {
+    if (!open) return
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    panelRef.current?.focus({ preventScroll: true })
+
+    return () => {
+      document.body.style.overflow = previousOverflow
+      window.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [open, onClose])
+
+  const handlePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    dragStartY.current = event.clientY
+    setDragging(true)
+    event.currentTarget.setPointerCapture(event.pointerId)
+  }
+
+  const handlePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (dragStartY.current === null) return
+    const delta = Math.max(0, event.clientY - dragStartY.current)
+    setDragOffset(delta)
+  }
+
+  const handlePointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (dragStartY.current === null) return
+    const delta = Math.max(0, event.clientY - dragStartY.current)
+    dragStartY.current = null
+    setDragging(false)
+    try {
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    } catch {
+      // Ignore if pointer capture already released.
+    }
+    if (delta >= DISMISS_THRESHOLD_PX) {
+      onClose()
+    } else {
+      setDragOffset(0)
+    }
+  }
+
+  if (!mounted) return null
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="bottom-sheet-title"
+    >
+      {/* Fade backdrop */}
+      <button
+        type="button"
+        aria-label="Close sheet"
+        onClick={onClose}
+        className={`absolute inset-0 cursor-default bg-[var(--backdrop)] backdrop-blur-[2px] transition-opacity duration-200 ${
+          visible ? 'opacity-100' : 'opacity-0'
+        }`}
+      />
+
+      {/* Centered mobile-width slide-up sheet */}
+      <div
+        ref={panelRef}
+        tabIndex={-1}
+        style={{
+          transform: visible ? `translateY(${dragOffset}px)` : 'translateY(100%)',
+          boxShadow: 'var(--shadow-sheet)',
+        }}
+        className={`theme-transition relative z-10 w-full max-w-[460px] rounded-t-[26px] border-x border-t border-[var(--border)] bg-[var(--surface)] outline-none ${
+          dragging ? 'transition-none' : 'transition-transform duration-250 ease-out'
+        }`}
+      >
+        {/* Drag handle region */}
+        <div
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
+          className="flex cursor-grab touch-none flex-col items-center pb-2 pt-3 active:cursor-grabbing"
+        >
+          <span
+            className="h-1 w-10 rounded-full bg-[var(--border-strong)]"
+            aria-hidden="true"
+          />
+        </div>
+
+        <div className="flex items-start justify-between gap-3 px-5 pb-3 pt-1">
+          <div className="min-w-0">
+            <h2
+              id="bottom-sheet-title"
+              className="text-base font-semibold tracking-tight text-[var(--text-primary)]"
+            >
+              {title}
+            </h2>
+            {subtitle && (
+              <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                {subtitle}
+              </p>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close"
+            className="theme-transition inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] active:scale-95"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="px-5 pb-6 pt-1 pb-safe">{children}</div>
+      </div>
+    </div>
+  )
+}

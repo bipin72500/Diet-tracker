@@ -1,0 +1,66 @@
+# PlateLog — Master Project Context (`PROJECT.md`)
+
+> Single source of truth for PlateLog's locked architecture, design rules, database conventions, and 6-phase roadmap. Keep every future phase aligned with this document.
+
+## Locked Stack
+
+- **Frontend:** React + Vite + TypeScript (strict mode) + Tailwind CSS
+- **Distribution:** Progressive Web App (PWA), standalone display mode, PWABuilder-ready
+- **Source & Hosting:** GitHub (`bipin72500/Diet-tracker`, private) + Netlify (static hosting + serverless function in Phase 5)
+- **Backend / Auth / DB:** Supabase (`ap-south-1`, free tier)
+  - Project ref: `abgkvqlmyblrtpmuextn` (`workout-tracker`) — **shared with IronLog**
+  - **Strict `diet_` prefix** on every table, index, trigger, and helper function so existing non-`diet_` tables (`workout_days`, `workout_sessions`, `workout_sets`, `save_workout_session_atomic`) are **NEVER** dropped, altered, or touched.
+  - Global Supabase auth signup remains untouched so other apps sharing this project continue working normally.
+
+## Invite-Only Access (2–4 People)
+
+- **No public Sign-Up UI** anywhere in the app (Sign-In only).
+- Access is enforced via `public.diet_allowed_users` + `public.diet_is_allowed_user()` + strict Row Level Security (RLS) on every `diet_*` table + server-side checks in Phase 5 serverless functions.
+- Inactive or non-listed authenticated users are shown a calm "Invite-only access" screen with a Sign Out action and cannot read or write any `diet_*` user data.
+
+## Photo Scan Rule (Phase 5)
+
+- **Zero Supabase Storage usage.**
+- Uploaded/captured photos are processed **in memory** inside a Netlify Function (Gemini Vision API key stored **server-side only**) and discarded immediately after structured extraction.
+- Temporary photo pins live only in ephemeral client memory for the current review session.
+
+## Date Rule (IST / Local Timezone Safety)
+
+- **Always** compute `YYYY-MM-DD` date keys using the user's **local timezone** via helpers in `src/lib/date.ts` (`getLocalDateKey`, `shiftDateKey`, `getLastNDaysKeys`).
+- **Never** use `new Date().toISOString().split('T')[0]` or any UTC date slicing, which shifts dates across IST midnight.
+
+## Design System Rules
+
+- **Theme Modes:**
+  - **Matte Dark (default):** background `#0B0D10`, card surface `#14171C`, hairline border `rgba(255,255,255,0.06)`
+  - **Warm Light:** background `#F7F7F5`, card surface `#FFFFFF`, subtle hairline border `rgba(15,23,42,0.08)`
+- **Color Accents:**
+  - Primary calm emerald accent: `#10B981`
+  - Warm amber for over-target warnings: `#F59E0B`
+- **Typography:** `Plus Jakarta Sans` (fallback `Inter`, system sans-serif) with `tabular-nums` for all numeric values, dates, and macro readouts.
+- **Navigation Shell:** Mobile-first centered layout with **3 bottom tabs** (`Today`, `Progress`, `Profile`) + floating thumb-friendly **`+` / Camera** action button.
+- **Modals / Overlays:** Slide-up **bottom sheets** (drag/tap-to-close, fade backdrop, accessible focus/Escape handling) — avoid heavy centered modals.
+- **Data Integrity:** Zero fake or sample meal logs in production views.
+
+## Security & Free-Tier Rules
+
+- Never expose `service_role` keys or Gemini API keys in client code or `VITE_*` variables.
+- Never commit `.env` or `.env.local` (`.env.example` documents required public keys only).
+- Enable RLS on every `diet_*` table; grant `anon`/`authenticated` only as strictly required (no anonymous writes).
+- `diet_set_updated_at()` triggers keep `updated_at` current on mutable tables.
+- Pin dependency versions via `package-lock.json`.
+
+## 6-Phase Roadmap
+
+1. **Phase 1 (Current):** Foundation, UI shell, invite-only auth, `diet_` Supabase schema, PWA & `netlify.toml`
+2. **Phase 2:** Profile stats, auto Workout/Rest targets, Today hero dashboard, pre-filled plan, Planned/Eaten tick, inline edit, auto-save & UUID guard
+3. **Phase 3:** 3-layer manual food engine (Indian starter DB + Hinglish + Open Food Facts/USDA + dynamic units + silent oil auto-estimate + recipes + Smart Defaults)
+4. **Phase 4:** Progress charts (7D/30D/90D, no zero-fill), bodyweight adaptive suggestion, history search, CSV/JSON backup & protected reset
+5. **Phase 5:** 5-layer Smart Photo Scan + free barcode lookup + modular Netlify Function + temporary photo pins + 1-line patch bar + self-learning memory
+6. **Phase 6:** Final audit, skeletons, offline/error states, build check, Netlify env & PWABuilder check
+
+## Local Dev & Deployment Notes
+
+- Local env file: `.env` (git-ignored) with `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` (anon/publishable only).
+- Build command: `npm run build` -> outputs `dist/`.
+- Netlify config: `netlify.toml` with SPA fallback `/* -> /index.html 200`.
