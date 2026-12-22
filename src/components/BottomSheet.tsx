@@ -125,7 +125,7 @@ export function BottomSheet({
           transform: visible ? `translateY(${dragOffset}px)` : 'translateY(100%)',
           boxShadow: 'var(--shadow-sheet)',
         }}
-        className={`theme-transition relative z-10 w-full max-w-[460px] rounded-t-[26px] border-x border-t border-[var(--border)] bg-[var(--surface)] outline-none ${
+        className={`theme-transition relative z-10 flex max-h-[88dvh] w-full max-w-[460px] flex-col rounded-t-[26px] border-x border-t border-[var(--border)] bg-[var(--surface)] outline-none ${
           dragging ? 'transition-none' : 'transition-transform duration-250 ease-out'
         }`}
       >
@@ -135,7 +135,7 @@ export function BottomSheet({
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
-          className="flex cursor-grab touch-none flex-col items-center pb-2 pt-3 active:cursor-grabbing"
+          className="flex shrink-0 cursor-grab touch-none flex-col items-center pb-2 pt-3 active:cursor-grabbing"
         >
           <span
             className="h-1 w-10 rounded-full bg-[var(--border-strong)]"
@@ -143,7 +143,7 @@ export function BottomSheet({
           />
         </div>
 
-        <div className="flex items-start justify-between gap-3 px-5 pb-3 pt-1">
+        <div className="flex shrink-0 items-start justify-between gap-3 px-5 pb-3 pt-1">
           <div className="min-w-0">
             <h2
               id="bottom-sheet-title"
@@ -167,7 +167,9 @@ export function BottomSheet({
           </button>
         </div>
 
-        <div className="px-5 pb-6 pt-1 pb-safe">{children}</div>
+        <div className="flex-1 overflow-y-auto overscroll-contain px-5 pb-6 pt-1 pb-safe">
+          {children}
+        </div>
       </div>
     </div>
   )

@@ -2,15 +2,55 @@ export type DayType = 'workout' | 'rest'
 
 export type MealSlot = 'breakfast' | 'lunch' | 'snack' | 'dinner' | 'other'
 
-export type OilStyle = 'low' | 'normal' | 'rich'
+export type Sex = 'male' | 'female' | 'other'
+
+export type ActivityLevel =
+  | 'sedentary'
+  | 'light'
+  | 'moderate'
+  | 'active'
+  | 'very_active'
+
+export type Goal = 'lean_gain' | 'maintain' | 'fat_loss'
+
+export type OilStyle = 'light' | 'normal' | 'rich'
+
+export interface NutrientValues {
+  calories: number
+  protein_g: number
+  carbs_g: number
+  fat_g: number
+  fiber_g: number
+}
+
+export type NutrientSnapshot = Partial<NutrientValues>
 
 export interface MacroTargets {
   calories: number
   protein_g: number
   carbs_g: number
   fat_g: number
-  fiber_g?: number
-  water_ml?: number
+  fiber_g: number
+  water_ml: number
+}
+
+export interface SupplementConfig {
+  id: string
+  label: string
+}
+
+export interface ProfileCustomMeasures {
+  supplements?: SupplementConfig[]
+  [key: string]: unknown
+}
+
+export interface DefaultPlanItem {
+  id: string
+  title: string
+  quantity: number
+  unit: string
+  is_outside: boolean
+  nutrients: NutrientValues
 }
 
 export interface DietAllowedUser {
@@ -26,24 +66,16 @@ export interface DietProfile {
   age: number | null
   height_cm: number | null
   weight_kg: number | null
-  sex: string | null
-  activity_level: string | null
+  sex: Sex | string | null
+  activity_level: ActivityLevel | string | null
   gym_days_per_week: number | null
-  goal: string | null
+  goal: Goal | string | null
   oil_style: OilStyle | string
   workout_targets: MacroTargets | null
   rest_targets: MacroTargets | null
   manual_override: boolean
-  custom_measures: Record<string, unknown>
+  custom_measures: ProfileCustomMeasures
   updated_at: string
-}
-
-export interface NutrientSnapshot {
-  calories?: number
-  protein_g?: number
-  carbs_g?: number
-  fat_g?: number
-  fiber_g?: number
 }
 
 export interface DietFood {
@@ -76,7 +108,7 @@ export interface DietDefaultPlan {
   user_id: string
   plan_type: DayType | string
   meal_slot: MealSlot | string
-  items: unknown[]
+  items: DefaultPlanItem[]
   updated_at: string
 }
 

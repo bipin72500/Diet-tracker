@@ -50,11 +50,30 @@
 - `diet_set_updated_at()` triggers keep `updated_at` current on mutable tables.
 - Pin dependency versions via `package-lock.json`.
 
+## Canonical Data Contracts (for Phases 3–5)
+
+- **`NutrientValues`** (`src/lib/nutrition.ts` / `src/types/database.ts`):
+  ```ts
+  {
+    calories: number
+    protein_g: number
+    carbs_g: number
+    fat_g: number
+    fiber_g: number
+  }
+  ```
+  Internally keep full decimal precision; round only at display (`formatKcal`, `formatGrams`, `formatQuantity`). Treat missing/null optional values as `0`.
+- **Canonical Meal Slots (`src/lib/meals.ts`):** `breakfast` (`Breakfast`), `lunch` (`Lunch`), `snack` (`Snacks / Pre-Workout`), `dinner` (`Post-Workout / Dinner`), `other` (`Extra / Notes`).
+- **Oil Styles (`src/lib/targets.ts`):** `'light'` (`Kam tel`), `'normal'` (`Normal`), `'rich'` (`Rich`).
+- **`diet_profiles.custom_measures.supplements`:** Optional array of `{ id: string; label: string }`. Today only renders quick-tick chips when at least one supplement is configured; ticks persist in `diet_daily_logs.supplements_done` keyed by supplement `id`.
+- **`diet_default_plans.items`:** Array of `{ id, title, quantity, unit, is_outside, nutrients: NutrientValues }`, upserted on `(user_id, plan_type, meal_slot)`.
+- **Auto-hydration rule:** Untouched empty days (zero `diet_entries` and no `diet_daily_logs` row) hydrate once from `diet_default_plans` for the day's `day_type` as `is_eaten = false` (`Planned`). Only `is_eaten = true` entries count toward consumed totals.
+
 ## 6-Phase Roadmap
 
-1. **Phase 1 (Current):** Foundation, UI shell, invite-only auth, `diet_` Supabase schema, PWA & `netlify.toml`
-2. **Phase 2:** Profile stats, auto Workout/Rest targets, Today hero dashboard, pre-filled plan, Planned/Eaten tick, inline edit, auto-save & UUID guard
-3. **Phase 3:** 3-layer manual food engine (Indian starter DB + Hinglish + Open Food Facts/USDA + dynamic units + silent oil auto-estimate + recipes + Smart Defaults)
+1. **Phase 1 (Complete):** Foundation, UI shell, invite-only auth, `diet_` Supabase schema, PWA & `netlify.toml`
+2. **Phase 2 (Complete):** Profile stats, auto Workout/Rest targets, Today hero dashboard, pre-filled plan, Planned/Eaten tick, inline edit, auto-save & UUID guard
+3. **Phase 3 (Next):** 3-layer manual food engine (Indian starter DB + Hinglish + Open Food Facts/USDA + dynamic units + silent oil auto-estimate + recipes + Smart Defaults)
 4. **Phase 4:** Progress charts (7D/30D/90D, no zero-fill), bodyweight adaptive suggestion, history search, CSV/JSON backup & protected reset
 5. **Phase 5:** 5-layer Smart Photo Scan + free barcode lookup + modular Netlify Function + temporary photo pins + 1-line patch bar + self-learning memory
 6. **Phase 6:** Final audit, skeletons, offline/error states, build check, Netlify env & PWABuilder check
