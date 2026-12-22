@@ -833,3 +833,61 @@ export async function resetUserAccountData(
     if (error) throw error
   }
 }
+
+// ============================================================================
+// Phase 5: Smart Photo Scan Quota Read & Self-Learning Memory Helpers
+// ============================================================================
+
+export async function fetchTodayScanUsage(
+  userId: string,
+  scanDate: string,
+): Promise<number> {
+  const client = requireClient()
+  const { data, error } = await client
+    .from('diet_scan_usage')
+    .select('count')
+    .eq('user_id', userId)
+    .eq('scan_date', scanDate)
+    .maybeSingle()
+
+  if (error) throw error
+  return safeNum(data?.count)
+}
+
+export async function upsertScanMemory(params: {
+  userId: string
+  patternKey: string
+  correction: Record<string, unknown>
+}): Promise<DietScanMemory> {
+  const client = requireClient()
+  const { data, error } = await client
+    .from('diet_scan_memory')
+    .upsert(
+      {
+        id: generateId(),
+        user_id: params.userId,
+        pattern_key: params.patternKey,
+        correction: params.correction,
+      },
+      { onConflict: 'user_id,pattern_key' },
+    )
+    .select('*')
+    .single()
+
+  if (error) throw error
+  return data as DietScanMemory
+}
+
+export async function deleteScanMemoryById(
+  userId: string,
+  memoryId: string,
+): Promise<void> {
+  const client = requireClient()
+  const { error } = await client
+    .from('diet_scan_memory')
+    .delete()
+    .eq('id', memoryId)
+    .eq('user_id', userId)
+
+  if (error) throw error
+}

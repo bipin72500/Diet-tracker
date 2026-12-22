@@ -18,11 +18,14 @@
 - Access is enforced via `public.diet_allowed_users` + `public.diet_is_allowed_user()` + strict Row Level Security (RLS) on every `diet_*` table + server-side checks in Phase 5 serverless functions.
 - Inactive or non-listed authenticated users are shown a calm "Invite-only access" screen with a Sign Out action and cannot read or write any `diet_*` user data.
 
-## Photo Scan Rule (Phase 5)
+## Photo Scan Rule (Phase 5 — Complete, No Barcode)
 
-- **Zero Supabase Storage usage.**
-- Uploaded/captured photos are processed **in memory** inside a Netlify Function (Gemini Vision API key stored **server-side only**) and discarded immediately after structured extraction.
-- Temporary photo pins live only in ephemeral client memory for the current review session.
+- **Strictly NO barcode scanning** anywhere in PlateLog (intentionally excluded per user preference).
+- **Zero Supabase Storage usage** and zero persistent client image caching (`localStorage`, `sessionStorage`, `IndexedDB`).
+- Uploaded/captured photos are compressed on-device (`src/lib/imagePrep.ts`), processed **in memory** inside `netlify/functions/scan-meal.ts` (Gemini Vision API key & model stored **server-side only** via `GEMINI_API_KEY` / `GEMINI_MODEL`), and discarded immediately after structured extraction.
+- Temporary photo pins live only in ephemeral React state (`blob:` URLs revoked on Save, Cancel, Retake, or unmount).
+- Atomic daily quota enforcement uses `SECURITY DEFINER` RPCs in `supabase/phase5_scan_rpc.sql`: `public.diet_try_consume_scan(date)` (checks `diet_allowed_users.daily_scan_limit` atomically) and `public.diet_refund_scan(date)` (refunds only on upstream Gemini network/5xx/parse failure).
+- Self-learning preferences save compact overrides into `diet_scan_memory` and are editable/deletable under **Profile → Smart defaults**.
 
 ## Date Rule (IST / Local Timezone Safety)
 
@@ -85,12 +88,13 @@
 2. **Phase 2 (Complete):** Profile stats, auto Workout/Rest targets, Today hero dashboard, pre-filled plan, Planned/Eaten tick, inline edit, auto-save & UUID guard
 3. **Phase 3 (Complete):** 3-layer manual food engine (Indian starter DB + Hinglish + Open Food Facts/USDA + dynamic units + silent oil auto-estimate + recipes + Smart Defaults)
 4. **Phase 4 (Complete):** Progress charts (7D/30D/90D, no zero-fill), EMA trend weight, adaptive TDEE & suggestion, smart insights, history search, CSV/JSON backup & protected reset
-5. **Phase 5 (Next):** 5-layer Smart Photo Scan + free barcode lookup + modular Netlify Function + temporary photo pins + 1-line patch bar + self-learning memory
-6. **Phase 6:** Final audit, skeletons, offline/error states, build check, Netlify env & PWABuilder check
+5. **Phase 5 (Complete):** 5-layer Smart Photo Scan (**no barcode**), RAM-only Netlify Function (`netlify/functions/scan-meal.ts`), atomic scan RPCs, temporary photo pins, 1-line local Hinglish patcher & self-learning `diet_scan_memory`
+6. **Phase 6 (Next):** Final audit, skeletons, offline/error states, build check, Netlify env & PWABuilder check
 
 ## Local Dev & Deployment Notes
 
 - Local env file: `.env` (git-ignored) with `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` (anon/publishable only).
 - Optional Layer 2 env var: `VITE_USDA_API_KEY` (blank falls back gracefully to `DEMO_KEY` or skips silently on rate limit).
+- Server-side Netlify Function env vars (NEVER `VITE_` prefixed): `GEMINI_API_KEY`, `GEMINI_MODEL` (plus optional `SUPABASE_URL` / `SUPABASE_ANON_KEY`, falling back to `VITE_SUPABASE_*`).
 - Build command: `npm run build` -> outputs `dist/`.
-- Netlify config: `netlify.toml` with SPA fallback `/* -> /index.html 200`.
+- Netlify config: `netlify.toml` with `[functions] directory = "netlify/functions"`, `node_bundler = "esbuild"`, and SPA fallback `/* -> /index.html 200`.

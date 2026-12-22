@@ -1,19 +1,27 @@
-import { Loader2, RotateCcw } from 'lucide-react'
+import { Loader2, RotateCcw, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { BottomSheet } from '../../components/BottomSheet'
-import { upsertProfile } from '../../lib/data'
+import { deleteScanMemoryById, upsertProfile } from '../../lib/data'
 import {
   CALIBRATION_META,
   DEFAULT_CUSTOM_MEASURES,
   extractCustomMeasures,
 } from '../../lib/foodUnits'
 import { normalizeOilStyle, OIL_STYLE_OPTIONS } from '../../lib/targets'
-import type { CalibrationKey, CustomMeasures, DietProfile, OilStyle } from '../../types/database'
+import type {
+  CalibrationKey,
+  CustomMeasures,
+  DietProfile,
+  DietScanMemory,
+  OilStyle,
+} from '../../types/database'
 
 interface SmartDefaultsSheetProps {
   open: boolean
   userId: string
   profile: DietProfile | null
+  scanMemory?: DietScanMemory[]
+  onMemoryDeleted?: (memoryId: string) => void
   onClose: () => void
   onSaved: (updated: DietProfile) => void
 }
@@ -22,6 +30,8 @@ export function SmartDefaultsSheet({
   open,
   userId,
   profile,
+  scanMemory = [],
+  onMemoryDeleted,
   onClose,
   onSaved,
 }: SmartDefaultsSheetProps) {
@@ -37,6 +47,8 @@ export function SmartDefaultsSheet({
           key={profile?.updated_at ?? 'defaults-new'}
           userId={userId}
           profile={profile}
+          scanMemory={scanMemory}
+          onMemoryDeleted={onMemoryDeleted}
           onClose={onClose}
           onSaved={onSaved}
         />
@@ -48,11 +60,15 @@ export function SmartDefaultsSheet({
 function SmartDefaultsForm({
   userId,
   profile,
+  scanMemory,
+  onMemoryDeleted,
   onClose,
   onSaved,
 }: {
   userId: string
   profile: DietProfile | null
+  scanMemory: DietScanMemory[]
+  onMemoryDeleted?: (memoryId: string) => void
   onClose: () => void
   onSaved: (updated: DietProfile) => void
 }) {
@@ -63,6 +79,7 @@ function SmartDefaultsForm({
     normalizeOilStyle(profile?.oil_style),
   )
   const [saving, setSaving] = useState(false)
+  const [deletingMemId, setDeletingMemId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   const updateMeasure = (key: CalibrationKey, raw: string) => {
@@ -184,6 +201,98 @@ function SmartDefaultsForm({
             </label>
           ))}
         </div>
+      </div>
+
+      {/* Learned scan preferences */}
+      <div className="space-y-2.5 rounded-2xl border border-[var(--border)] bg-[var(--surface-subtle)] p-3.5">
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-xs font-medium text-[var(--text-primary)]">
+            Learned scan preferences
+          </p>
+          <span className="tabular-nums text-[10px] text-[var(--text-muted)]">
+            {scanMemory.length} saved
+          </span>
+        </div>
+
+        {scanMemory.length === 0 ? (
+          <p className="text-[11px] leading-relaxed text-[var(--text-muted)]">
+            When you adjust a scanned item&apos;s swap, unit, or home/outside
+            origin, PlateLog remembers it automatically here.
+          </p>
+        ) : (
+          <div className="max-h-44 space-y-1.5 overflow-y-auto pr-0.5">
+            {scanMemory.map((row) => {
+              const corr = (row.correction ?? {}) as Record<string, unknown>
+              const bits: string[] = []
+              if (typeof corr.preferred_title === 'string' && corr.preferred_title) {
+                bits.push(corr.preferred_title)
+              }
+              if (typeof corr.preferred_unit === 'string' && corr.preferred_unit) {
+                bits.push(corr.preferred_unit)
+              }
+              if (typeof corr.preferred_grams === 'number' && corr.preferred_grams > 0) {
+                bits.push(`${Math.round(corr.preferred_grams)}g`)
+              }
+              if (corr.preferred_origin === 'outside') {
+                bits.push('Bahar ka')
+              } else if (corr.preferred_origin === 'home') {
+                bits.push('Ghar ka')
+              }
+              if (typeof corr.oil_override_tsp === 'number') {
+                bits.push(`${corr.oil_override_tsp} tsp oil`)
+              }
+              const summary = bits.join(' · ') || 'Custom override'
+              const isDeleting = deletingMemId === row.id
+
+              return (
+                <div
+                  key={row.id}
+                  className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-xs font-medium text-[var(--text-primary)]">
+                      {row.pattern_key}
+                    </p>
+                    <p className="truncate text-[10px] text-[var(--text-muted)]">
+                      {summary}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label={`Delete learned preference for ${row.pattern_key}`}
+                    disabled={isDeleting}
+                    onClick={() => {
+                      if (isDeleting) return
+                      setDeletingMemId(row.id)
+                      setError(null)
+                      void deleteScanMemoryById(userId, row.id)
+                        .then(() => {
+                          onMemoryDeleted?.(row.id)
+                        })
+                        .catch((err) => {
+                          setError(
+                            err instanceof Error
+                              ? err.message
+                              : 'Could not delete preference.',
+                          )
+                        })
+                        .finally(() => {
+                          setDeletingMemId(null)
+                        })
+                    }}
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--warn)] disabled:opacity-50"
+                  >
+                    {isDeleting ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Trash2 className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+                </div>
+              )
+            })}
+          </div>
+        )}
       </div>
 
       {error && (

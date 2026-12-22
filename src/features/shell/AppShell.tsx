@@ -4,16 +4,19 @@ import { BottomNav, type AppTab } from '../../components/BottomNav'
 import { BottomSheet } from '../../components/BottomSheet'
 import { UndoToast, type ToastState } from '../../components/UndoToast'
 import {
+  fetchAllUserScanMemory,
   fetchDefaultPlans,
   fetchFoods,
   fetchProfile,
   fetchRecentEntryFrequency,
   fetchRecipes,
+  fetchTodayScanUsage,
   upsertDefaultPlanSlot,
 } from '../../lib/data'
 import { getLocalDateKey } from '../../lib/date'
 import { extractCustomMeasures } from '../../lib/foodUnits'
-import { generateId, getMealSlotLabel } from '../../lib/meals'
+import type { PreparedScanImage } from '../../lib/imagePrep'
+import { generateId, getActiveMealSlotForHour, getMealSlotLabel } from '../../lib/meals'
 import type {
   DayType,
   DefaultPlanItem,
@@ -21,8 +24,10 @@ import type {
   DietFood,
   DietProfile,
   DietRecipe,
+  DietScanMemory,
   MealSlot,
 } from '../../types/database'
+import type { ScanResultPayload } from '../../types/scan'
 import type { AllowedSession } from '../auth/AuthGate'
 import { CustomFoodSheet } from '../foods/CustomFoodSheet'
 import { FoodLibrarySheet } from '../foods/FoodLibrarySheet'
@@ -33,6 +38,8 @@ import { DataBackupSheet } from '../profile/DataBackupSheet'
 import { DefaultPlanSheet } from '../profile/DefaultPlanSheet'
 import { ProfileEditorSheet } from '../profile/ProfileEditorSheet'
 import { ResetDataSheet } from '../profile/ResetDataSheet'
+import { ScanCaptureSheet } from '../scan/ScanCaptureSheet'
+import { ScanReviewSheet } from '../scan/ScanReviewSheet'
 import { ProfileTab } from './ProfileTab'
 import { ProgressTab } from './ProgressTab'
 import { TodayTab, type TodayTabHandle } from './TodayTab'
@@ -54,6 +61,14 @@ export function AppShell({ session }: AppShellProps) {
   const [foods, setFoods] = useState<DietFood[]>([])
   const [recipes, setRecipes] = useState<DietRecipe[]>([])
   const [recentFreq, setRecentFreq] = useState<Record<string, number>>({})
+
+  // Phase 5 Smart Photo Scan state (RAM-only images cleared on exit)
+  const [scanMemory, setScanMemory] = useState<DietScanMemory[]>([])
+  const [scansUsedToday, setScansUsedToday] = useState(0)
+  const [scanCaptureOpen, setScanCaptureOpen] = useState(false)
+  const [scanReviewOpen, setScanReviewOpen] = useState(false)
+  const [scanResult, setScanResult] = useState<ScanResultPayload | null>(null)
+  const [scanImages, setScanImages] = useState<PreparedScanImage[]>([])
 
   const [quickSheetOpen, setQuickSheetOpen] = useState(false)
   const [profileSheetOpen, setProfileSheetOpen] = useState(false)
@@ -104,12 +119,15 @@ export function AppShell({ session }: AppShellProps) {
 
   useEffect(() => {
     let active = true
+    const todayKey = getLocalDateKey()
     Promise.all([
       fetchProfile(userId),
       fetchDefaultPlans(userId),
       fetchFoods(userId),
       fetchRecipes(userId),
       fetchRecentEntryFrequency(userId),
+      fetchAllUserScanMemory(userId),
+      fetchTodayScanUsage(userId, todayKey),
     ])
       .then(
         ([
@@ -118,6 +136,8 @@ export function AppShell({ session }: AppShellProps) {
           loadedFoods,
           loadedRecipes,
           loadedFreq,
+          loadedMemory,
+          loadedUsage,
         ]) => {
           if (!active) return
           setProfile(loadedProfile)
@@ -125,6 +145,8 @@ export function AppShell({ session }: AppShellProps) {
           setFoods(loadedFoods)
           setRecipes(loadedRecipes)
           setRecentFreq(loadedFreq)
+          setScanMemory(loadedMemory)
+          setScansUsedToday(loadedUsage)
         },
       )
       .catch(() => {
@@ -260,6 +282,7 @@ export function AppShell({ session }: AppShellProps) {
                 setEditingRecipe(null)
                 setRecipeBuilderOpen(true)
               }}
+              onOpenScan={() => setScanCaptureOpen(true)}
               onPlanUpdated={handlePlanUpdated}
               onOpenProfileEditor={() => setProfileSheetOpen(true)}
               onShowToast={showToast}
@@ -345,6 +368,27 @@ export function AppShell({ session }: AppShellProps) {
             type="button"
             onClick={() => {
               setQuickSheetOpen(false)
+              setScanCaptureOpen(true)
+            }}
+            className="theme-transition flex w-full items-center gap-3.5 rounded-2xl border border-[var(--border)] bg-[var(--surface-subtle)] p-4 text-left hover:border-[var(--border-strong)] active:scale-[0.99]"
+          >
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)]">
+              <Camera className="h-4.5 w-4.5" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-semibold text-[var(--text-primary)]">
+                Scan Photo
+              </p>
+              <p className="text-xs text-[var(--text-secondary)]">
+                Plate, label, scale or diet chart · RAM-only
+              </p>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setQuickSheetOpen(false)
               setActiveTab('today')
               window.setTimeout(() => todayRef.current?.copyYesterdayAll(), 50)
             }}
@@ -383,23 +427,6 @@ export function AppShell({ session }: AppShellProps) {
               </p>
             </div>
           </button>
-
-          <div
-            aria-disabled="true"
-            className="flex items-center gap-3.5 rounded-2xl border border-[var(--border)] bg-[var(--surface-subtle)] p-4 opacity-50"
-          >
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--surface-elevated)] text-[var(--text-muted)]">
-              <Camera className="h-4.5 w-4.5" />
-            </span>
-            <div className="min-w-0 flex-1">
-              <p className="text-sm font-semibold text-[var(--text-primary)]">
-                Scan Photo
-              </p>
-              <p className="text-xs text-[var(--text-secondary)]">
-                Coming in Phase 5 (zero storage)
-              </p>
-            </div>
-          </div>
         </div>
       </BottomSheet>
 
@@ -485,6 +512,11 @@ export function AppShell({ session }: AppShellProps) {
         open={smartDefaultsOpen}
         userId={userId}
         profile={profile}
+        scanMemory={scanMemory}
+        onMemoryDeleted={(memoryId) => {
+          setScanMemory((prev) => prev.filter((m) => m.id !== memoryId))
+          showToast({ id: generateId(), message: 'Scan preference removed' })
+        }}
         onClose={() => setSmartDefaultsOpen(false)}
         onSaved={(saved) => {
           setProfile(saved)
@@ -551,6 +583,8 @@ export function AppShell({ session }: AppShellProps) {
           setRecipes([])
           setFoods((prev) => prev.filter((f) => f.user_id === null))
           setRecentFreq({})
+          setScanMemory([])
+          setScansUsedToday(0)
           if (includedProfile) setProfile(null)
           setSelectedDate(getLocalDateKey())
           setActiveTab('today')
@@ -558,6 +592,82 @@ export function AppShell({ session }: AppShellProps) {
             id: generateId(),
             message: 'Account data reset cleanly',
           })
+        }}
+      />
+
+      <ScanCaptureSheet
+        open={scanCaptureOpen}
+        userId={userId}
+        selectedDate={selectedDate}
+        oilStyle={profile?.oil_style ?? 'normal'}
+        customMeasures={customMeasures}
+        memory={scanMemory}
+        scansUsedToday={scansUsedToday}
+        dailyLimit={session.allowEntry.daily_scan_limit ?? 10}
+        onClose={() => setScanCaptureOpen(false)}
+        onOpenManualSearch={() => {
+          setScanCaptureOpen(false)
+          setActiveTab('today')
+          window.setTimeout(() => todayRef.current?.openAddSheet(), 50)
+        }}
+        onQuotaUpdated={setScansUsedToday}
+        onScanSuccess={({ result, images, quota }) => {
+          setScansUsedToday(quota.count)
+          setScanResult(result)
+          setScanImages(images)
+          setScanCaptureOpen(false)
+          setScanReviewOpen(true)
+        }}
+      />
+
+      <ScanReviewSheet
+        open={scanReviewOpen}
+        userId={userId}
+        selectedDate={selectedDate}
+        defaultMealSlot={getActiveMealSlotForHour()}
+        result={scanResult}
+        images={scanImages}
+        foods={foods}
+        recipes={recipes}
+        memory={scanMemory}
+        defaultPlans={defaultPlans}
+        customMeasures={customMeasures}
+        oilStyle={profile?.oil_style ?? 'normal'}
+        onClose={() => {
+          setScanReviewOpen(false)
+          setScanImages([])
+          setScanResult(null)
+        }}
+        onRetake={() => {
+          setScanReviewOpen(false)
+          setScanImages([])
+          setScanResult(null)
+          setScanCaptureOpen(true)
+        }}
+        onLogged={(count) => {
+          setScanReviewOpen(false)
+          setScanImages([])
+          setScanResult(null)
+          setActiveTab('today')
+          window.setTimeout(() => todayRef.current?.reloadCurrentDate(), 40)
+          showToast({
+            id: generateId(),
+            message: `Logged ${count} item${count === 1 ? '' : 's'} · Photo cleared`,
+          })
+        }}
+        onFoodSaved={handleFoodSaved}
+        onPlanUpdated={handlePlanUpdated}
+        onMemorySaved={(row) => {
+          setScanMemory((prev) => {
+            const idx = prev.findIndex((m) => m.id === row.id || m.pattern_key === row.pattern_key)
+            if (idx === -1) return [row, ...prev]
+            const copy = [...prev]
+            copy[idx] = row
+            return copy
+          })
+        }}
+        onToast={(message) => {
+          showToast({ id: generateId(), message })
         }}
       />
     </div>

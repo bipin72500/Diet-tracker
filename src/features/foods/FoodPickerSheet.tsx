@@ -1,4 +1,5 @@
 import {
+  Camera,
   ChevronLeft,
   ChefHat,
   Globe,
@@ -76,6 +77,7 @@ interface FoodPickerSheetProps {
   onFoodCached: (food: DietFood) => void
   onOpenCustomFood: (initialName: string) => void
   onOpenRecipeBuilder: () => void
+  onOpenScan?: () => void
 }
 
 type SelectedTarget =
@@ -99,6 +101,7 @@ export function FoodPickerSheet({
   onFoodCached,
   onOpenCustomFood,
   onOpenRecipeBuilder,
+  onOpenScan,
 }: FoodPickerSheetProps) {
   return (
     <BottomSheet
@@ -123,6 +126,7 @@ export function FoodPickerSheet({
           onFoodCached={onFoodCached}
           onOpenCustomFood={onOpenCustomFood}
           onOpenRecipeBuilder={onOpenRecipeBuilder}
+          onOpenScan={onOpenScan}
         />
       )}
     </BottomSheet>
@@ -143,6 +147,7 @@ function FoodPickerBody({
   onFoodCached,
   onOpenCustomFood,
   onOpenRecipeBuilder,
+  onOpenScan,
 }: Omit<FoodPickerSheetProps, 'open' | 'subtitle'>) {
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<'all' | 'recipes' | 'custom'>('all')
@@ -723,19 +728,35 @@ function FoodPickerBody({
   return (
     <div className="space-y-3.5">
       {/* Search bar */}
-      <div className="relative">
-        <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-muted)]" />
-        <input
-          type="text"
-          autoFocus
-          value={query}
-          onChange={(e) => {
-            setQuery(e.target.value)
-            setManualOnlineTrigger(0)
-          }}
-          placeholder="Search roti, anda, paneer, whey..."
-          className="w-full rounded-2xl border border-[var(--border)] bg-[var(--surface-subtle)] py-2.5 pl-10 pr-4 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
-        />
+      <div className="flex items-center gap-2">
+        <div className="relative flex-1">
+          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-muted)]" />
+          <input
+            type="text"
+            autoFocus
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value)
+              setManualOnlineTrigger(0)
+            }}
+            placeholder="Search roti, anda, paneer, whey..."
+            className="w-full rounded-2xl border border-[var(--border)] bg-[var(--surface-subtle)] py-2.5 pl-10 pr-4 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
+          />
+        </div>
+        {onOpenScan && mode === 'entry' && (
+          <button
+            type="button"
+            aria-label="Scan photo instead"
+            title="Scan photo"
+            onClick={() => {
+              onClose()
+              onOpenScan()
+            }}
+            className="theme-transition flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--accent-text)] hover:border-[var(--accent)]/40 hover:bg-[var(--accent-soft)] active:scale-95"
+          >
+            <Camera className="h-4.5 w-4.5" />
+          </button>
+        )}
       </div>
 
       {/* 3 subtle pills */}

@@ -79,6 +79,7 @@ export interface TodayTabHandle {
   openAddSheet: (slot?: MealSlot) => void
   copyYesterdayAll: () => void
   flushPendingSave: () => Promise<void>
+  reloadCurrentDate: () => void
 }
 
 interface TodayTabProps {
@@ -95,6 +96,7 @@ interface TodayTabProps {
   onEntryLoggedTitle: (title: string) => void
   onOpenCustomFood: (initialName: string) => void
   onOpenRecipeBuilder: () => void
+  onOpenScan?: () => void
   onPlanUpdated: (updated: DietDefaultPlan) => void
   onOpenProfileEditor: () => void
   onShowToast: (toast: ToastState) => void
@@ -138,6 +140,7 @@ export const TodayTab = forwardRef<TodayTabHandle, TodayTabProps>(function Today
     onEntryLoggedTitle,
     onOpenCustomFood,
     onOpenRecipeBuilder,
+    onOpenScan,
     onPlanUpdated,
     onOpenProfileEditor,
     onShowToast,
@@ -794,6 +797,9 @@ export const TodayTab = forwardRef<TodayTabHandle, TodayTabProps>(function Today
         void copyFromYesterday()
       },
       flushPendingSave,
+      reloadCurrentDate: () => {
+        setReloadTick((t) => t + 1)
+      },
     }),
     [activeHourSlot, copyFromYesterday, flushPendingSave],
   )
@@ -1212,6 +1218,7 @@ export const TodayTab = forwardRef<TodayTabHandle, TodayTabProps>(function Today
         onFoodCached={onFoodCached}
         onOpenCustomFood={onOpenCustomFood}
         onOpenRecipeBuilder={onOpenRecipeBuilder}
+        onOpenScan={onOpenScan}
       />
 
       {/* Slide-up Edit Entry sheet */}
