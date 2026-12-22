@@ -58,18 +58,20 @@ import {
   safeNum,
   sumEatenEntries,
 } from '../../lib/nutrition'
+import { extractCustomMeasures } from '../../lib/foodUnits'
 import type {
   DayType,
   DefaultPlanItem,
   DietDefaultPlan,
   DietEntry,
+  DietFood,
   DietProfile,
+  DietRecipe,
   MacroTargets,
   MealSlot,
-  NutrientValues,
 } from '../../types/database'
-import { AddEntrySheet } from '../today/AddEntrySheet'
-import { EditEntrySheet } from '../today/EditEntrySheet'
+import { FoodPickerSheet, type FoodPickResult } from '../foods/FoodPickerSheet'
+import { EditEntrySheet, type EditEntryPatch } from '../today/EditEntrySheet'
 import { MealSlotCard } from '../today/MealSlotCard'
 import { TodaySkeleton } from '../today/TodaySkeleton'
 
@@ -86,6 +88,13 @@ interface TodayTabProps {
   profile: DietProfile | null
   defaultPlans: DietDefaultPlan[]
   plansLoaded: boolean
+  foods: DietFood[]
+  recipes: DietRecipe[]
+  recentFreq: Record<string, number>
+  onFoodCached: (food: DietFood) => void
+  onEntryLoggedTitle: (title: string) => void
+  onOpenCustomFood: (initialName: string) => void
+  onOpenRecipeBuilder: () => void
   onPlanUpdated: (updated: DietDefaultPlan) => void
   onOpenProfileEditor: () => void
   onShowToast: (toast: ToastState) => void
@@ -122,6 +131,13 @@ export const TodayTab = forwardRef<TodayTabHandle, TodayTabProps>(function Today
     profile,
     defaultPlans,
     plansLoaded,
+    foods,
+    recipes,
+    recentFreq,
+    onFoodCached,
+    onEntryLoggedTitle,
+    onOpenCustomFood,
+    onOpenRecipeBuilder,
     onPlanUpdated,
     onOpenProfileEditor,
     onShowToast,
@@ -130,6 +146,7 @@ export const TodayTab = forwardRef<TodayTabHandle, TodayTabProps>(function Today
 ) {
   const todayKey = getLocalDateKey()
   const supplements = useMemo(() => extractSupplements(profile), [profile])
+  const customMeasures = useMemo(() => extractCustomMeasures(profile), [profile])
 
   // Active day state
   const [loading, setLoading] = useState(true)
@@ -341,12 +358,16 @@ export const TodayTab = forwardRef<TodayTabHandle, TodayTabProps>(function Today
                 user_id: userId,
                 log_date: targetDate,
                 meal_slot: normalizeMealSlot(planRow.meal_slot),
+                food_id: item.food_id ?? null,
+                recipe_id: item.recipe_id ?? null,
                 title: item.title,
                 quantity: item.quantity > 0 ? item.quantity : 1,
                 unit: item.unit || 'serving',
+                grams_equiv: item.grams_equiv ?? null,
                 is_eaten: false,
                 is_outside: Boolean(item.is_outside),
-                source_tag: 'default_plan',
+                auto_oil_tsp: item.auto_oil_tsp ?? null,
+                source_tag: item.source_tag || 'default_plan',
                 nutrients: { ...normalizeNutrients(item.nutrients) },
                 sort_order: idx,
               })),
@@ -523,15 +544,7 @@ export const TodayTab = forwardRef<TodayTabHandle, TodayTabProps>(function Today
   }
 
   // Entry CRUD handlers
-  const handleAddEntry = async (payload: {
-    mealSlot: MealSlot
-    title: string
-    quantity: number
-    unit: string
-    isOutside: boolean
-    isEaten: boolean
-    nutrients: NutrientValues
-  }) => {
+  const handleAddEntry = async (payload: FoodPickResult) => {
     const targetDate = activeDateRef.current
     const slotCount = groupedEntries[payload.mealSlot].length
     const [inserted] = await insertEntries([
@@ -540,12 +553,16 @@ export const TodayTab = forwardRef<TodayTabHandle, TodayTabProps>(function Today
         user_id: userId,
         log_date: targetDate,
         meal_slot: payload.mealSlot,
+        food_id: payload.foodId,
+        recipe_id: payload.recipeId,
         title: payload.title,
         quantity: payload.quantity,
         unit: payload.unit,
+        grams_equiv: payload.gramsEquiv,
         is_eaten: payload.isEaten,
         is_outside: payload.isOutside,
-        source_tag: 'manual',
+        auto_oil_tsp: payload.autoOilTsp,
+        source_tag: payload.sourceTag,
         nutrients: { ...payload.nutrients },
         sort_order: slotCount,
       },
@@ -553,6 +570,7 @@ export const TodayTab = forwardRef<TodayTabHandle, TodayTabProps>(function Today
     if (inserted && activeDateRef.current === targetDate) {
       setEntries((prev) => [...prev, inserted])
       setExpandedOverrides((prev) => ({ ...prev, [payload.mealSlot]: true }))
+      onEntryLoggedTitle(payload.title)
       setSaveStatus('saved')
     }
   }
@@ -590,14 +608,7 @@ export const TodayTab = forwardRef<TodayTabHandle, TodayTabProps>(function Today
 
   const handleSaveEditedEntry = async (
     entryId: string,
-    patch: {
-      title: string
-      meal_slot: MealSlot
-      quantity: number
-      unit: string
-      is_outside: boolean
-      nutrients: NutrientValues
-    },
+    patch: EditEntryPatch,
   ) => {
     setSaveStatus('saving')
     const updated = await updateEntryById(userId, entryId, {
@@ -639,11 +650,15 @@ export const TodayTab = forwardRef<TodayTabHandle, TodayTabProps>(function Today
             user_id: userId,
             log_date: entry.log_date,
             meal_slot: normalizeMealSlot(entry.meal_slot),
+            food_id: entry.food_id,
+            recipe_id: entry.recipe_id,
             title: entry.title,
             quantity: entry.quantity,
             unit: entry.unit,
+            grams_equiv: entry.grams_equiv,
             is_eaten: entry.is_eaten,
             is_outside: entry.is_outside,
+            auto_oil_tsp: entry.auto_oil_tsp,
             source_tag: entry.source_tag || 'manual',
             nutrients: { ...normalizeNutrients(entry.nutrients) },
             sort_order: entry.sort_order,
@@ -694,12 +709,16 @@ export const TodayTab = forwardRef<TodayTabHandle, TodayTabProps>(function Today
             user_id: userId,
             log_date: targetDate,
             meal_slot: normalizeMealSlot(item.meal_slot),
+            food_id: item.food_id,
+            recipe_id: item.recipe_id,
             title: item.title,
             quantity: item.quantity,
             unit: item.unit,
+            grams_equiv: item.grams_equiv,
             is_eaten: false,
             is_outside: item.is_outside,
-            source_tag: 'copied',
+            auto_oil_tsp: item.auto_oil_tsp,
+            source_tag: item.source_tag || 'copied',
             nutrients: { ...normalizeNutrients(item.nutrients) },
             sort_order: entries.length + idx,
           })),
@@ -737,6 +756,11 @@ export const TodayTab = forwardRef<TodayTabHandle, TodayTabProps>(function Today
       unit: item.unit || 'serving',
       is_outside: item.is_outside,
       nutrients: normalizeNutrients(item.nutrients),
+      food_id: item.food_id,
+      recipe_id: item.recipe_id,
+      grams_equiv: item.grams_equiv,
+      auto_oil_tsp: item.auto_oil_tsp,
+      source_tag: item.source_tag || 'default_plan',
     }))
 
     setSaveStatus('saving')
@@ -1171,18 +1195,32 @@ export const TodayTab = forwardRef<TodayTabHandle, TodayTabProps>(function Today
         </>
       )}
 
-      {/* Slide-up Add Meal Item sheet */}
-      <AddEntrySheet
+      {/* Slide-up 3-layer Food Picker sheet */}
+      <FoodPickerSheet
         open={addSheetSlot !== null}
+        mode="entry"
+        userId={userId}
         initialSlot={addSheetSlot ?? activeHourSlot}
-        logDate={selectedDate}
+        subtitle={`Logging for ${selectedDate}`}
+        foods={foods}
+        recipes={recipes}
+        recentFreq={recentFreq}
+        customMeasures={customMeasures}
+        oilStyle={profile?.oil_style ?? 'normal'}
         onClose={() => setAddSheetSlot(null)}
-        onSubmit={handleAddEntry}
+        onPick={handleAddEntry}
+        onFoodCached={onFoodCached}
+        onOpenCustomFood={onOpenCustomFood}
+        onOpenRecipeBuilder={onOpenRecipeBuilder}
       />
 
       {/* Slide-up Edit Entry sheet */}
       <EditEntrySheet
         entry={editingEntry}
+        foods={foods}
+        recipes={recipes}
+        customMeasures={customMeasures}
+        oilStyle={profile?.oil_style ?? 'normal'}
         onClose={() => setEditingEntry(null)}
         onSave={handleSaveEditedEntry}
         onDelete={handleDeleteEntry}

@@ -66,20 +66,26 @@
 - **Canonical Meal Slots (`src/lib/meals.ts`):** `breakfast` (`Breakfast`), `lunch` (`Lunch`), `snack` (`Snacks / Pre-Workout`), `dinner` (`Post-Workout / Dinner`), `other` (`Extra / Notes`).
 - **Oil Styles (`src/lib/targets.ts`):** `'light'` (`Kam tel`), `'normal'` (`Normal`), `'rich'` (`Rich`).
 - **`diet_profiles.custom_measures.supplements`:** Optional array of `{ id: string; label: string }`. Today only renders quick-tick chips when at least one supplement is configured; ticks persist in `diet_daily_logs.supplements_done` keyed by supplement `id`.
-- **`diet_default_plans.items`:** Array of `{ id, title, quantity, unit, is_outside, nutrients: NutrientValues }`, upserted on `(user_id, plan_type, meal_slot)`.
+- **`diet_profiles.custom_measures.measures`:** Optional partial `CustomMeasures` object (merged safely with `supplements` so neither overwrites the other):
+  `{ katori_g: 150, bowl_g: 200, plate_g: 300, glass_ml: 250, cup_ml: 200, roti_g: 35, scoop_g: 30, tbsp_ml: 15, tsp_ml: 5 }` (defaults in `src/lib/foodUnits.ts`).
+- **`diet_foods.units` schema:** Array of `{ label: string; grams: number; is_default?: boolean; calibration_key?: CalibrationKey }`. When `calibration_key` is present, `resolveUnitGrams()` applies the user's calibrated household measure.
+- **Starter Food Seed:** `supabase/seed_indian_foods.sql` seeds 124 global rows (`user_id = NULL`, `source = 'indian_starter'`) with deterministic UUIDs and `ON CONFLICT (id) DO NOTHING`.
+- **Silent Oil Auto-Estimate (`src/lib/oilEstimate.ts`):** Tiers `none | dry | gravy | rich` (approximate internal baseline: `~45 kcal` and `~5g fat` per `1 tsp` / `~5g` oil). Raw, boiled, liquid, dairy, fruits, nuts, and pure fats use `none` to prevent double-counting. Scales gently around `~180g` with higher baseline when `is_outside = true` (`Bahar ka`).
+- **`diet_default_plans.items`:** Array of `{ id, title, quantity, unit, is_outside, nutrients: NutrientValues, food_id?, recipe_id?, grams_equiv?, auto_oil_tsp?, source_tag? }`, upserted on `(user_id, plan_type, meal_slot)`.
 - **Auto-hydration rule:** Untouched empty days (zero `diet_entries` and no `diet_daily_logs` row) hydrate once from `diet_default_plans` for the day's `day_type` as `is_eaten = false` (`Planned`). Only `is_eaten = true` entries count toward consumed totals.
 
 ## 6-Phase Roadmap
 
 1. **Phase 1 (Complete):** Foundation, UI shell, invite-only auth, `diet_` Supabase schema, PWA & `netlify.toml`
 2. **Phase 2 (Complete):** Profile stats, auto Workout/Rest targets, Today hero dashboard, pre-filled plan, Planned/Eaten tick, inline edit, auto-save & UUID guard
-3. **Phase 3 (Next):** 3-layer manual food engine (Indian starter DB + Hinglish + Open Food Facts/USDA + dynamic units + silent oil auto-estimate + recipes + Smart Defaults)
-4. **Phase 4:** Progress charts (7D/30D/90D, no zero-fill), bodyweight adaptive suggestion, history search, CSV/JSON backup & protected reset
+3. **Phase 3 (Complete):** 3-layer manual food engine (Indian starter DB + Hinglish + Open Food Facts/USDA + dynamic units + silent oil auto-estimate + recipes + Smart Defaults)
+4. **Phase 4 (Next):** Progress charts (7D/30D/90D, no zero-fill), bodyweight adaptive suggestion, history search, CSV/JSON backup & protected reset
 5. **Phase 5:** 5-layer Smart Photo Scan + free barcode lookup + modular Netlify Function + temporary photo pins + 1-line patch bar + self-learning memory
 6. **Phase 6:** Final audit, skeletons, offline/error states, build check, Netlify env & PWABuilder check
 
 ## Local Dev & Deployment Notes
 
 - Local env file: `.env` (git-ignored) with `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` (anon/publishable only).
+- Optional Layer 2 env var: `VITE_USDA_API_KEY` (blank falls back gracefully to `DEMO_KEY` or skips silently on rate limit).
 - Build command: `npm run build` -> outputs `dist/`.
 - Netlify config: `netlify.toml` with SPA fallback `/* -> /index.html 200`.

@@ -17,6 +17,7 @@ interface DefaultPlanSheetProps {
   userId: string
   plans: DietDefaultPlan[]
   onPlanUpdated: (updated: DietDefaultPlan) => void
+  onPickFoodForSlot?: (planType: DayType, slot: MealSlot) => void
 }
 
 interface ItemDraft {
@@ -51,6 +52,7 @@ export function DefaultPlanSheet({
   userId,
   plans,
   onPlanUpdated,
+  onPickFoodForSlot,
 }: DefaultPlanSheetProps) {
   const [planType, setPlanType] = useState<DayType>('workout')
   const [editingSlot, setEditingSlot] = useState<MealSlot | null>(null)
@@ -83,6 +85,10 @@ export function DefaultPlanSheet({
   }
 
   const startAdd = (slot: MealSlot) => {
+    if (onPickFoodForSlot) {
+      onPickFoodForSlot(planType, slot)
+      return
+    }
     setEditingSlot(slot)
     setDraft(emptyDraft())
     setError(null)

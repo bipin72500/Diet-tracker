@@ -15,6 +15,28 @@ export type Goal = 'lean_gain' | 'maintain' | 'fat_loss'
 
 export type OilStyle = 'light' | 'normal' | 'rich'
 
+export type FoodState = 'raw' | 'cooked' | 'ready' | 'liquid'
+
+export type CalibrationKey =
+  | 'katori_g'
+  | 'bowl_g'
+  | 'plate_g'
+  | 'glass_ml'
+  | 'cup_ml'
+  | 'roti_g'
+  | 'scoop_g'
+  | 'tbsp_ml'
+  | 'tsp_ml'
+
+export type CustomMeasures = Record<CalibrationKey, number>
+
+export interface FoodUnit {
+  label: string
+  grams: number
+  is_default?: boolean
+  calibration_key?: CalibrationKey
+}
+
 export interface NutrientValues {
   calories: number
   protein_g: number
@@ -41,6 +63,7 @@ export interface SupplementConfig {
 
 export interface ProfileCustomMeasures {
   supplements?: SupplementConfig[]
+  measures?: Partial<CustomMeasures>
   [key: string]: unknown
 }
 
@@ -50,6 +73,23 @@ export interface DefaultPlanItem {
   quantity: number
   unit: string
   is_outside: boolean
+  nutrients: NutrientValues
+  food_id?: string | null
+  recipe_id?: string | null
+  grams_equiv?: number | null
+  auto_oil_tsp?: number | null
+  source_tag?: string
+}
+
+export interface RecipeIngredient {
+  id: string
+  food_id: string | null
+  name: string
+  quantity: number
+  unit: string
+  grams_equiv: number
+  per_100g: NutrientValues
+  units: FoodUnit[]
   nutrients: NutrientValues
 }
 
@@ -84,9 +124,9 @@ export interface DietFood {
   name: string
   hinglish_aliases: string[]
   category: string | null
-  default_state: string | null
+  default_state: FoodState | string | null
   per_100g: NutrientSnapshot
-  units: Record<string, number>
+  units: FoodUnit[]
   source: string | null
   created_at: string
 }
@@ -95,7 +135,7 @@ export interface DietRecipe {
   id: string
   user_id: string
   title: string
-  ingredients: unknown[]
+  ingredients: RecipeIngredient[]
   servings: number
   unit_label: string
   computed_totals: NutrientSnapshot

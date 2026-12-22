@@ -1,13 +1,34 @@
 import { CalendarRange, Camera, Copy, Plus } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BottomNav, type AppTab } from '../../components/BottomNav'
 import { BottomSheet } from '../../components/BottomSheet'
 import { UndoToast, type ToastState } from '../../components/UndoToast'
-import { fetchDefaultPlans, fetchProfile } from '../../lib/data'
+import {
+  fetchDefaultPlans,
+  fetchFoods,
+  fetchProfile,
+  fetchRecentEntryFrequency,
+  fetchRecipes,
+  upsertDefaultPlanSlot,
+} from '../../lib/data'
 import { getLocalDateKey } from '../../lib/date'
-import { generateId } from '../../lib/meals'
-import type { DietDefaultPlan, DietProfile } from '../../types/database'
+import { extractCustomMeasures } from '../../lib/foodUnits'
+import { generateId, getMealSlotLabel } from '../../lib/meals'
+import type {
+  DayType,
+  DefaultPlanItem,
+  DietDefaultPlan,
+  DietFood,
+  DietProfile,
+  DietRecipe,
+  MealSlot,
+} from '../../types/database'
 import type { AllowedSession } from '../auth/AuthGate'
+import { CustomFoodSheet } from '../foods/CustomFoodSheet'
+import { FoodLibrarySheet } from '../foods/FoodLibrarySheet'
+import { FoodPickerSheet, type FoodPickResult } from '../foods/FoodPickerSheet'
+import { RecipeBuilderSheet } from '../foods/RecipeBuilderSheet'
+import { SmartDefaultsSheet } from '../foods/SmartDefaultsSheet'
 import { DefaultPlanSheet } from '../profile/DefaultPlanSheet'
 import { ProfileEditorSheet } from '../profile/ProfileEditorSheet'
 import { ProfileTab } from './ProfileTab'
@@ -27,13 +48,36 @@ export function AppShell({ session }: AppShellProps) {
   const [defaultPlans, setDefaultPlans] = useState<DietDefaultPlan[]>([])
   const [plansLoaded, setPlansLoaded] = useState(false)
 
+  // Session-cached food engine state (Layer 1)
+  const [foods, setFoods] = useState<DietFood[]>([])
+  const [recipes, setRecipes] = useState<DietRecipe[]>([])
+  const [recentFreq, setRecentFreq] = useState<Record<string, number>>({})
+
   const [quickSheetOpen, setQuickSheetOpen] = useState(false)
   const [profileSheetOpen, setProfileSheetOpen] = useState(false)
   const [planSheetOpen, setPlanSheetOpen] = useState(false)
+  const [librarySheetOpen, setLibrarySheetOpen] = useState(false)
+  const [smartDefaultsOpen, setSmartDefaultsOpen] = useState(false)
+
+  // Custom Food / Recipe Builder sheets (shared across Picker + Library)
+  const [customFoodOpen, setCustomFoodOpen] = useState(false)
+  const [customFoodSeedName, setCustomFoodSeedName] = useState('')
+  const [editingFood, setEditingFood] = useState<DietFood | null>(null)
+
+  const [recipeBuilderOpen, setRecipeBuilderOpen] = useState(false)
+  const [editingRecipe, setEditingRecipe] = useState<DietRecipe | null>(null)
+
+  // Plan-mode Food Picker target (opened from DefaultPlanSheet)
+  const [planPickTarget, setPlanPickTarget] = useState<{
+    planType: DayType
+    slot: MealSlot
+  } | null>(null)
 
   const [toast, setToast] = useState<ToastState | null>(null)
   const toastTimerRef = useRef<number | null>(null)
   const todayRef = useRef<TodayTabHandle | null>(null)
+
+  const customMeasures = useMemo(() => extractCustomMeasures(profile), [profile])
 
   const showToast = useCallback((next: ToastState) => {
     if (toastTimerRef.current !== null) {
@@ -56,12 +100,29 @@ export function AppShell({ session }: AppShellProps) {
 
   useEffect(() => {
     let active = true
-    Promise.all([fetchProfile(userId), fetchDefaultPlans(userId)])
-      .then(([loadedProfile, loadedPlans]) => {
-        if (!active) return
-        setProfile(loadedProfile)
-        setDefaultPlans(loadedPlans)
-      })
+    Promise.all([
+      fetchProfile(userId),
+      fetchDefaultPlans(userId),
+      fetchFoods(userId),
+      fetchRecipes(userId),
+      fetchRecentEntryFrequency(userId),
+    ])
+      .then(
+        ([
+          loadedProfile,
+          loadedPlans,
+          loadedFoods,
+          loadedRecipes,
+          loadedFreq,
+        ]) => {
+          if (!active) return
+          setProfile(loadedProfile)
+          setDefaultPlans(loadedPlans)
+          setFoods(loadedFoods)
+          setRecipes(loadedRecipes)
+          setRecentFreq(loadedFreq)
+        },
+      )
       .catch(() => {
         // Individual views display retryable states as needed.
       })
@@ -90,6 +151,76 @@ export function AppShell({ session }: AppShellProps) {
     })
   }, [])
 
+  const handleFoodSaved = useCallback((saved: DietFood) => {
+    setFoods((prev) => {
+      const idx = prev.findIndex((f) => f.id === saved.id)
+      if (idx === -1) return [...prev, saved]
+      const copy = [...prev]
+      copy[idx] = saved
+      return copy
+    })
+  }, [])
+
+  const handleFoodDeleted = useCallback((foodId: string) => {
+    setFoods((prev) => prev.filter((f) => f.id !== foodId))
+    showToast({ id: generateId(), message: 'Custom food removed' })
+  }, [showToast])
+
+  const handleRecipeSaved = useCallback((saved: DietRecipe) => {
+    setRecipes((prev) => {
+      const idx = prev.findIndex((r) => r.id === saved.id)
+      if (idx === -1) return [...prev, saved]
+      const copy = [...prev]
+      copy[idx] = saved
+      return copy
+    })
+  }, [])
+
+  const handleRecipeDeleted = useCallback((recipeId: string) => {
+    setRecipes((prev) => prev.filter((r) => r.id !== recipeId))
+    showToast({ id: generateId(), message: 'Recipe deleted' })
+  }, [showToast])
+
+  const handleEntryLoggedTitle = useCallback((title: string) => {
+    const key = title.toLowerCase().trim()
+    if (!key) return
+    setRecentFreq((prev) => ({ ...prev, [key]: (prev[key] ?? 0) + 1 }))
+  }, [])
+
+  const handlePlanFoodPicked = async (result: FoodPickResult) => {
+    if (!planPickTarget) return
+    const { planType, slot } = planPickTarget
+    const existingItems =
+      defaultPlans.find((p) => p.plan_type === planType && p.meal_slot === slot)
+        ?.items ?? []
+
+    const newItem: DefaultPlanItem = {
+      id: generateId(),
+      title: result.title,
+      quantity: result.quantity,
+      unit: result.unit,
+      is_outside: result.isOutside,
+      nutrients: result.nutrients,
+      food_id: result.foodId,
+      recipe_id: result.recipeId,
+      grams_equiv: result.gramsEquiv,
+      auto_oil_tsp: result.autoOilTsp,
+      source_tag: result.sourceTag,
+    }
+
+    const updated = await upsertDefaultPlanSlot({
+      userId,
+      planType,
+      mealSlot: slot,
+      items: [...existingItems, newItem],
+    })
+    handlePlanUpdated(updated)
+    showToast({
+      id: generateId(),
+      message: `Added to ${planType} ${getMealSlotLabel(slot)}`,
+    })
+  }
+
   const handleSwitchTab = async (nextTab: AppTab) => {
     if (activeTab === 'today' && nextTab !== 'today') {
       await todayRef.current?.flushPendingSave()
@@ -111,6 +242,20 @@ export function AppShell({ session }: AppShellProps) {
               profile={profile}
               defaultPlans={defaultPlans}
               plansLoaded={plansLoaded}
+              foods={foods}
+              recipes={recipes}
+              recentFreq={recentFreq}
+              onFoodCached={handleFoodSaved}
+              onEntryLoggedTitle={handleEntryLoggedTitle}
+              onOpenCustomFood={(initialName) => {
+                setEditingFood(null)
+                setCustomFoodSeedName(initialName)
+                setCustomFoodOpen(true)
+              }}
+              onOpenRecipeBuilder={() => {
+                setEditingRecipe(null)
+                setRecipeBuilderOpen(true)
+              }}
               onPlanUpdated={handlePlanUpdated}
               onOpenProfileEditor={() => setProfileSheetOpen(true)}
               onShowToast={showToast}
@@ -125,8 +270,12 @@ export function AppShell({ session }: AppShellProps) {
               allowEntry={session.allowEntry}
               profile={profile}
               defaultPlans={defaultPlans}
+              foods={foods}
+              recipes={recipes}
               onOpenProfileEditor={() => setProfileSheetOpen(true)}
               onOpenDefaultPlan={() => setPlanSheetOpen(true)}
+              onOpenFoodLibrary={() => setLibrarySheetOpen(true)}
+              onOpenSmartDefaults={() => setSmartDefaultsOpen(true)}
               onSignOut={() => {
                 void session.signOut()
               }}
@@ -167,10 +316,10 @@ export function AppShell({ session }: AppShellProps) {
             </span>
             <div className="min-w-0 flex-1">
               <p className="text-sm font-semibold text-[var(--text-primary)]">
-                Add Meal Item
+                Add Food
               </p>
               <p className="text-xs text-[var(--text-secondary)]">
-                Fast manual entry for any meal slot
+                Search Indian DB, recipes, or online
               </p>
             </div>
           </button>
@@ -254,6 +403,116 @@ export function AppShell({ session }: AppShellProps) {
         userId={userId}
         plans={defaultPlans}
         onPlanUpdated={handlePlanUpdated}
+        onPickFoodForSlot={(planType, slot) => {
+          setPlanPickTarget({ planType, slot })
+        }}
+      />
+
+      {/* Unified Food Picker in plan mode when opened from DefaultPlanSheet */}
+      <FoodPickerSheet
+        open={planPickTarget !== null}
+        mode="plan"
+        userId={userId}
+        initialSlot={planPickTarget?.slot ?? 'breakfast'}
+        subtitle={
+          planPickTarget
+            ? `${planPickTarget.planType === 'workout' ? 'Workout' : 'Rest'} · ${getMealSlotLabel(planPickTarget.slot)}`
+            : undefined
+        }
+        foods={foods}
+        recipes={recipes}
+        recentFreq={recentFreq}
+        customMeasures={customMeasures}
+        oilStyle={profile?.oil_style ?? 'normal'}
+        onClose={() => setPlanPickTarget(null)}
+        onPick={handlePlanFoodPicked}
+        onFoodCached={handleFoodSaved}
+        onOpenCustomFood={(initialName) => {
+          setEditingFood(null)
+          setCustomFoodSeedName(initialName)
+          setCustomFoodOpen(true)
+        }}
+        onOpenRecipeBuilder={() => {
+          setEditingRecipe(null)
+          setRecipeBuilderOpen(true)
+        }}
+      />
+
+      <FoodLibrarySheet
+        open={librarySheetOpen}
+        userId={userId}
+        foods={foods}
+        recipes={recipes}
+        onClose={() => setLibrarySheetOpen(false)}
+        onAddCustomFood={() => {
+          setEditingFood(null)
+          setCustomFoodSeedName('')
+          setCustomFoodOpen(true)
+        }}
+        onEditCustomFood={(food) => {
+          setEditingFood(food)
+          setCustomFoodOpen(true)
+        }}
+        onFoodDeleted={handleFoodDeleted}
+        onAddRecipe={() => {
+          setEditingRecipe(null)
+          setRecipeBuilderOpen(true)
+        }}
+        onEditRecipe={(recipe) => {
+          setEditingRecipe(recipe)
+          setRecipeBuilderOpen(true)
+        }}
+      />
+
+      <SmartDefaultsSheet
+        open={smartDefaultsOpen}
+        userId={userId}
+        profile={profile}
+        onClose={() => setSmartDefaultsOpen(false)}
+        onSaved={(saved) => {
+          setProfile(saved)
+          showToast({ id: generateId(), message: 'Smart defaults saved' })
+        }}
+      />
+
+      <CustomFoodSheet
+        open={customFoodOpen}
+        userId={userId}
+        initialName={customFoodSeedName}
+        editingFood={editingFood}
+        onClose={() => {
+          setCustomFoodOpen(false)
+          setEditingFood(null)
+        }}
+        onSaved={(saved) => {
+          handleFoodSaved(saved)
+          showToast({
+            id: generateId(),
+            message: editingFood ? `Updated "${saved.name}"` : `Saved "${saved.name}"`,
+          })
+        }}
+      />
+
+      <RecipeBuilderSheet
+        open={recipeBuilderOpen}
+        userId={userId}
+        foods={foods}
+        customMeasures={customMeasures}
+        editingRecipe={editingRecipe}
+        onClose={() => {
+          setRecipeBuilderOpen(false)
+          setEditingRecipe(null)
+        }}
+        onSaved={(saved) => {
+          handleRecipeSaved(saved)
+          showToast({
+            id: generateId(),
+            message: editingRecipe
+              ? `Updated "${saved.title}"`
+              : `Saved recipe "${saved.title}"`,
+          })
+        }}
+        onDeleted={handleRecipeDeleted}
       />
     </div>
   )

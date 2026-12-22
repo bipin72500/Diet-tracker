@@ -1,8 +1,10 @@
 import {
+  BookOpen,
   CalendarRange,
   ChevronRight,
   LogOut,
   Pill,
+  Scale,
   ShieldCheck,
   SlidersHorizontal,
 } from 'lucide-react'
@@ -13,7 +15,9 @@ import { GOAL_OPTIONS, normalizeOilStyle, OIL_STYLE_OPTIONS } from '../../lib/ta
 import type {
   DietAllowedUser,
   DietDefaultPlan,
+  DietFood,
   DietProfile,
+  DietRecipe,
 } from '../../types/database'
 
 interface ProfileTabProps {
@@ -21,8 +25,12 @@ interface ProfileTabProps {
   allowEntry: DietAllowedUser
   profile: DietProfile | null
   defaultPlans: DietDefaultPlan[]
+  foods: DietFood[]
+  recipes: DietRecipe[]
   onOpenProfileEditor: () => void
   onOpenDefaultPlan: () => void
+  onOpenFoodLibrary: () => void
+  onOpenSmartDefaults: () => void
   onSignOut: () => void
 }
 
@@ -31,10 +39,15 @@ export function ProfileTab({
   allowEntry,
   profile,
   defaultPlans,
+  foods,
+  recipes,
   onOpenProfileEditor,
   onOpenDefaultPlan,
+  onOpenFoodLibrary,
+  onOpenSmartDefaults,
   onSignOut,
 }: ProfileTabProps) {
+  const customFoodCount = foods.filter((f) => f.user_id !== null).length
   const supplements = extractSupplements(profile)
   const oilLabel =
     OIL_STYLE_OPTIONS.find((o) => o.value === normalizeOilStyle(profile?.oil_style))
@@ -176,6 +189,48 @@ export function ProfileTab({
               </p>
               <p className="tabular-nums text-[11px] text-[var(--text-secondary)]">
                 Workout: {workoutCount} items · Rest: {restCount} items
+              </p>
+            </div>
+          </div>
+          <ChevronRight className="h-4 w-4 text-[var(--text-muted)]" />
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenFoodLibrary}
+          className="flex w-full items-center justify-between gap-3 p-4 text-left transition-colors hover:bg-[var(--surface-subtle)]"
+        >
+          <div className="flex items-center gap-3">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--surface-elevated)] text-[var(--text-secondary)]">
+              <BookOpen className="h-4 w-4" />
+            </span>
+            <div>
+              <p className="text-sm font-semibold text-[var(--text-primary)]">
+                Food Library &amp; Recipes
+              </p>
+              <p className="tabular-nums text-[11px] text-[var(--text-secondary)]">
+                {recipes.length} recipes · {customFoodCount} custom foods
+              </p>
+            </div>
+          </div>
+          <ChevronRight className="h-4 w-4 text-[var(--text-muted)]" />
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenSmartDefaults}
+          className="flex w-full items-center justify-between gap-3 p-4 text-left transition-colors hover:bg-[var(--surface-subtle)]"
+        >
+          <div className="flex items-center gap-3">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--surface-elevated)] text-[var(--text-secondary)]">
+              <Scale className="h-4 w-4" />
+            </span>
+            <div>
+              <p className="text-sm font-semibold text-[var(--text-primary)]">
+                Smart Defaults
+              </p>
+              <p className="text-[11px] text-[var(--text-secondary)]">
+                Katori/bowl sizes &amp; oil style ({oilLabel})
               </p>
             </div>
           </div>

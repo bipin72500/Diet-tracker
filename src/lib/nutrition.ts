@@ -140,12 +140,13 @@ export function formatQuantity(value: number | null | undefined): string {
   return Number(n.toFixed(2)).toString()
 }
 
-/** Builds a clean row subtitle like "2 roti · 12g P" or "1 bowl". */
+/** Builds a clean row subtitle like "2 roti • 12g P" or "1 katori • ~1 tsp oil". */
 export function formatEntrySubtitle(entry: {
   quantity: number
   unit: string
   nutrients?: NutrientSnapshot | null
   is_outside?: boolean
+  auto_oil_tsp?: number | null
 }): string {
   const qty = formatQuantity(entry.quantity)
   const unit = entry.unit?.trim() || 'serving'
@@ -153,6 +154,11 @@ export function formatEntrySubtitle(entry: {
   const protein = safeNum(entry.nutrients?.protein_g)
   if (protein > 0) {
     parts.push(`${formatGrams(protein)}g P`)
+  }
+  const oilTsp = safeNum(entry.auto_oil_tsp)
+  if (oilTsp > 0) {
+    const oilDisp = Number.isInteger(oilTsp) ? `${oilTsp}` : oilTsp.toFixed(1)
+    parts.push(`~${oilDisp} tsp oil`)
   }
   if (entry.is_outside) {
     parts.push('Bahar')

@@ -4,11 +4,18 @@ import type {
   DietDailyLog,
   DietDefaultPlan,
   DietEntry,
+  DietFood,
   DietProfile,
+  DietRecipe,
+  FoodState,
+  FoodUnit,
   MealSlot,
+  NutrientValues,
   ProfileCustomMeasures,
+  RecipeIngredient,
   SupplementConfig,
 } from '../types/database'
+import { normalizeFoodUnits } from './foodUnits'
 import { generateId, normalizeMealSlot } from './meals'
 import { normalizeNutrients, safeNum } from './nutrition'
 import { supabase } from './supabase'
@@ -46,8 +53,91 @@ function normalizePlanItems(raw: unknown): DefaultPlanItem[] {
       unit: typeof item.unit === 'string' && item.unit.trim() ? item.unit.trim() : 'serving',
       is_outside: Boolean(item.is_outside),
       nutrients: normalizeNutrients(item.nutrients as Record<string, number> | undefined),
+      food_id: typeof item.food_id === 'string' ? item.food_id : null,
+      recipe_id: typeof item.recipe_id === 'string' ? item.recipe_id : null,
+      grams_equiv:
+        item.grams_equiv !== null && item.grams_equiv !== undefined
+          ? safeNum(item.grams_equiv)
+          : null,
+      auto_oil_tsp:
+        item.auto_oil_tsp !== null && item.auto_oil_tsp !== undefined
+          ? safeNum(item.auto_oil_tsp)
+          : null,
+      source_tag: typeof item.source_tag === 'string' ? item.source_tag : 'default_plan',
     }))
     .filter((item) => item.title.length > 0)
+}
+
+function normalizeFoodRow(row: Record<string, unknown>): DietFood {
+  return {
+    id: String(row.id),
+    user_id: typeof row.user_id === 'string' ? row.user_id : null,
+    name: typeof row.name === 'string' ? row.name : 'Unnamed food',
+    hinglish_aliases: Array.isArray(row.hinglish_aliases)
+      ? row.hinglish_aliases.filter((a): a is string => typeof a === 'string')
+      : [],
+    category: typeof row.category === 'string' ? row.category : null,
+    default_state: typeof row.default_state === 'string' ? row.default_state : null,
+    per_100g: normalizeNutrients(row.per_100g as Record<string, number> | undefined),
+    units: normalizeFoodUnits(row.units),
+    source: typeof row.source === 'string' ? row.source : null,
+    created_at: typeof row.created_at === 'string' ? row.created_at : '',
+  }
+}
+
+function normalizeRecipeRow(row: Record<string, unknown>): DietRecipe {
+  const rawIngredients = Array.isArray(row.ingredients) ? row.ingredients : []
+  const ingredients: RecipeIngredient[] = rawIngredients
+    .filter((i): i is Record<string, unknown> => Boolean(i && typeof i === 'object'))
+    .map((i) => ({
+      id: typeof i.id === 'string' ? i.id : generateId(),
+      food_id: typeof i.food_id === 'string' ? i.food_id : null,
+      name: typeof i.name === 'string' ? i.name : 'Ingredient',
+      quantity: safeNum(i.quantity) > 0 ? safeNum(i.quantity) : 1,
+      unit: typeof i.unit === 'string' ? i.unit : 'serving',
+      grams_equiv: safeNum(i.grams_equiv),
+      per_100g: normalizeNutrients(i.per_100g as Record<string, number> | undefined),
+      units: normalizeFoodUnits(i.units),
+      nutrients: normalizeNutrients(i.nutrients as Record<string, number> | undefined),
+    }))
+
+  return {
+    id: String(row.id),
+    user_id: String(row.user_id),
+    title: typeof row.title === 'string' ? row.title : 'Untitled recipe',
+    ingredients,
+    servings: safeNum(row.servings) > 0 ? safeNum(row.servings) : 1,
+    unit_label:
+      typeof row.unit_label === 'string' && row.unit_label.trim()
+        ? row.unit_label.trim()
+        : 'serving',
+    computed_totals: normalizeNutrients(
+      row.computed_totals as Record<string, number> | undefined,
+    ),
+    created_at: typeof row.created_at === 'string' ? row.created_at : '',
+    updated_at: typeof row.updated_at === 'string' ? row.updated_at : '',
+  }
+}
+
+function normalizeEntryRow(row: Record<string, unknown>): DietEntry {
+  return {
+    ...(row as unknown as DietEntry),
+    meal_slot: normalizeMealSlot(row.meal_slot as string),
+    quantity: safeNum(row.quantity) > 0 ? safeNum(row.quantity) : 1,
+    is_eaten: Boolean(row.is_eaten),
+    is_outside: Boolean(row.is_outside),
+    food_id: typeof row.food_id === 'string' ? row.food_id : null,
+    recipe_id: typeof row.recipe_id === 'string' ? row.recipe_id : null,
+    grams_equiv:
+      row.grams_equiv !== null && row.grams_equiv !== undefined
+        ? Number(row.grams_equiv)
+        : null,
+    auto_oil_tsp:
+      row.auto_oil_tsp !== null && row.auto_oil_tsp !== undefined
+        ? Number(row.auto_oil_tsp)
+        : null,
+    nutrients: normalizeNutrients(row.nutrients as Record<string, number> | undefined),
+  }
 }
 
 export async function fetchProfile(userId: string): Promise<DietProfile | null> {
@@ -81,6 +171,139 @@ export async function upsertProfile(
 
   if (error) throw error
   return data as DietProfile
+}
+
+export async function fetchFoods(userId: string): Promise<DietFood[]> {
+  const client = requireClient()
+  const { data, error } = await client
+    .from('diet_foods')
+    .select('*')
+    .or(`user_id.is.null,user_id.eq.${userId}`)
+    .order('name', { ascending: true })
+
+  if (error) throw error
+  return (data ?? []).map((row) => normalizeFoodRow(row as Record<string, unknown>))
+}
+
+export async function upsertUserFood(params: {
+  id?: string
+  userId: string
+  name: string
+  hinglishAliases?: string[]
+  category?: string
+  defaultState?: FoodState
+  per100g: NutrientValues
+  units: FoodUnit[]
+  source?: string
+}): Promise<DietFood> {
+  const client = requireClient()
+  const { data, error } = await client
+    .from('diet_foods')
+    .upsert(
+      {
+        id: params.id ?? generateId(),
+        user_id: params.userId,
+        name: params.name.trim(),
+        hinglish_aliases: (params.hinglishAliases ?? []).map((a) => a.toLowerCase().trim()).filter(Boolean),
+        category: params.category ?? 'custom',
+        default_state: params.defaultState ?? 'ready',
+        per_100g: params.per100g,
+        units: params.units,
+        source: params.source ?? 'custom',
+      },
+      { onConflict: 'id' },
+    )
+    .select('*')
+    .single()
+
+  if (error) throw error
+  return normalizeFoodRow(data as Record<string, unknown>)
+}
+
+export async function deleteUserFood(userId: string, foodId: string): Promise<void> {
+  const client = requireClient()
+  const { error } = await client
+    .from('diet_foods')
+    .delete()
+    .eq('id', foodId)
+    .eq('user_id', userId)
+
+  if (error) throw error
+}
+
+export async function fetchRecipes(userId: string): Promise<DietRecipe[]> {
+  const client = requireClient()
+  const { data, error } = await client
+    .from('diet_recipes')
+    .select('*')
+    .eq('user_id', userId)
+    .order('title', { ascending: true })
+
+  if (error) throw error
+  return (data ?? []).map((row) => normalizeRecipeRow(row as Record<string, unknown>))
+}
+
+export async function upsertRecipe(params: {
+  id?: string
+  userId: string
+  title: string
+  ingredients: RecipeIngredient[]
+  servings: number
+  unitLabel: string
+  computedTotals: NutrientValues
+}): Promise<DietRecipe> {
+  const client = requireClient()
+  const { data, error } = await client
+    .from('diet_recipes')
+    .upsert(
+      {
+        id: params.id ?? generateId(),
+        user_id: params.userId,
+        title: params.title.trim(),
+        ingredients: params.ingredients,
+        servings: Math.max(0.25, params.servings),
+        unit_label: params.unitLabel.trim() || 'serving',
+        computed_totals: params.computedTotals,
+      },
+      { onConflict: 'id' },
+    )
+    .select('*')
+    .single()
+
+  if (error) throw error
+  return normalizeRecipeRow(data as Record<string, unknown>)
+}
+
+export async function deleteRecipe(userId: string, recipeId: string): Promise<void> {
+  const client = requireClient()
+  const { error } = await client
+    .from('diet_recipes')
+    .delete()
+    .eq('id', recipeId)
+    .eq('user_id', userId)
+
+  if (error) throw error
+}
+
+/** Lightweight capped query for recent entry frequency used in Layer 1 search ranking. */
+export async function fetchRecentEntryFrequency(
+  userId: string,
+): Promise<Record<string, number>> {
+  const client = requireClient()
+  const { data, error } = await client
+    .from('diet_entries')
+    .select('title')
+    .eq('user_id', userId)
+    .order('created_at', { ascending: false })
+    .limit(120)
+
+  if (error) throw error
+  const freq: Record<string, number> = {}
+  for (const row of data ?? []) {
+    const key = typeof row.title === 'string' ? row.title.toLowerCase().trim() : ''
+    if (key) freq[key] = (freq[key] ?? 0) + 1
+  }
+  return freq
 }
 
 export async function fetchDefaultPlans(userId: string): Promise<DietDefaultPlan[]> {
@@ -207,14 +430,7 @@ export async function fetchEntriesForDate(
     .order('created_at', { ascending: true })
 
   if (error) throw error
-  return (data ?? []).map((row) => ({
-    ...(row as DietEntry),
-    meal_slot: normalizeMealSlot(row.meal_slot as string),
-    quantity: safeNum(row.quantity) > 0 ? safeNum(row.quantity) : 1,
-    is_eaten: Boolean(row.is_eaten),
-    is_outside: Boolean(row.is_outside),
-    nutrients: normalizeNutrients(row.nutrients as Record<string, number> | undefined),
-  }))
+  return (data ?? []).map((row) => normalizeEntryRow(row as Record<string, unknown>))
 }
 
 /** Fetches active dots for the 7-day DayStrip (true if at least one entry is eaten/logged). */
@@ -241,21 +457,27 @@ export async function fetchActivityDotsForRange(
   return dots
 }
 
+export interface InsertEntryInput {
+  id: string
+  user_id: string
+  log_date: string
+  meal_slot: MealSlot
+  food_id?: string | null
+  recipe_id?: string | null
+  title: string
+  quantity: number
+  unit: string
+  grams_equiv?: number | null
+  is_eaten: boolean
+  is_outside: boolean
+  auto_oil_tsp?: number | null
+  source_tag: string
+  nutrients: Record<string, number>
+  sort_order: number
+}
+
 export async function insertEntries(
-  entries: Array<{
-    id: string
-    user_id: string
-    log_date: string
-    meal_slot: MealSlot
-    title: string
-    quantity: number
-    unit: string
-    is_eaten: boolean
-    is_outside: boolean
-    source_tag: string
-    nutrients: Record<string, number>
-    sort_order: number
-  }>,
+  entries: InsertEntryInput[],
 ): Promise<DietEntry[]> {
   if (entries.length === 0) return []
   const client = requireClient()
@@ -265,11 +487,7 @@ export async function insertEntries(
     .select('*')
 
   if (error) throw error
-  return (data ?? []).map((row) => ({
-    ...(row as DietEntry),
-    meal_slot: normalizeMealSlot(row.meal_slot as string),
-    nutrients: normalizeNutrients(row.nutrients as Record<string, number> | undefined),
-  }))
+  return (data ?? []).map((row) => normalizeEntryRow(row as Record<string, unknown>))
 }
 
 export async function updateEntryById(
@@ -277,11 +495,15 @@ export async function updateEntryById(
   entryId: string,
   patch: Partial<{
     meal_slot: MealSlot
+    food_id: string | null
+    recipe_id: string | null
     title: string
     quantity: number
     unit: string
+    grams_equiv: number | null
     is_eaten: boolean
     is_outside: boolean
+    auto_oil_tsp: number | null
     nutrients: Record<string, number>
     sort_order: number
   }>,
@@ -296,11 +518,7 @@ export async function updateEntryById(
     .single()
 
   if (error) throw error
-  return {
-    ...(data as DietEntry),
-    meal_slot: normalizeMealSlot(data.meal_slot as string),
-    nutrients: normalizeNutrients(data.nutrients as Record<string, number> | undefined),
-  }
+  return normalizeEntryRow(data as Record<string, unknown>)
 }
 
 export async function deleteEntryById(
