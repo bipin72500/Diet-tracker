@@ -87,6 +87,7 @@ export function ScanReviewSheet(props: ScanReviewSheetProps) {
   return (
     <BottomSheet
       open={props.open && Boolean(props.result)}
+      confirmDismissMessage="Discard this scan review? Your photo will be cleared."
       onClose={() => {
         releaseScanImages(props.images)
         props.onClose()
@@ -362,11 +363,6 @@ function ScanReviewBody({
     }
   }
 
-  const cleanupAndClose = () => {
-    releaseScanImages(imagesRef.current)
-    onClose()
-  }
-
   const handleLogPlate = async () => {
     const selected = draftItems.filter((i) => i.included)
     if (selected.length === 0 || saving) return
@@ -401,8 +397,6 @@ function ScanReviewBody({
       )
       releaseScanImages(imagesRef.current)
       onLogged(selected.length)
-      onToast(`Logged ${selected.length} item${selected.length === 1 ? '' : 's'} · Photo cleared`)
-      onClose()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not log scanned items.')
     } finally {
@@ -472,15 +466,13 @@ function ScanReviewBody({
             sort_order: 0,
           },
         ])
+        releaseScanImages(imagesRef.current)
         onLogged(1)
+      } else {
+        releaseScanImages(imagesRef.current)
+        onToast('Saved to Food Library · Photo cleared')
+        onClose()
       }
-      releaseScanImages(imagesRef.current)
-      onToast(
-        logToday
-          ? 'Saved label & logged · Photo cleared'
-          : 'Saved to Food Library · Photo cleared',
-      )
-      onClose()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to save label.')
     } finally {
@@ -517,6 +509,7 @@ function ScanReviewBody({
             sort_order: idx,
           })),
         )
+        releaseScanImages(imagesRef.current)
         onLogged(selected.length)
       } else {
         for (const slot of MEAL_SLOTS) {
@@ -549,14 +542,10 @@ function ScanReviewBody({
           })
           onPlanUpdated(updated)
         }
+        releaseScanImages(imagesRef.current)
+        onToast(`Saved to ${chartPlanType} Default Plan · Photo cleared`)
+        onClose()
       }
-      releaseScanImages(imagesRef.current)
-      onToast(
-        destination === 'today'
-          ? `Added ${selected.length} planned items · Photo cleared`
-          : `Saved to ${chartPlanType} Default Plan · Photo cleared`,
-      )
-      onClose()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to save diet chart.')
     } finally {
@@ -1129,7 +1118,7 @@ function ScanReviewBody({
         <button
           type="button"
           onClick={() => {
-            cleanupAndClose()
+            releaseScanImages(imagesRef.current)
             onRetake()
           }}
           className="rounded-xl border border-[var(--border)] px-3.5 py-3 text-xs font-medium text-[var(--text-secondary)]"

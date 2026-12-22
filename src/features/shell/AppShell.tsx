@@ -1,7 +1,9 @@
 import { CalendarRange, Camera, Copy, Plus } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BottomNav, type AppTab } from '../../components/BottomNav'
 import { BottomSheet } from '../../components/BottomSheet'
+import { OfflineBanner } from '../../components/OfflineBanner'
+import { ProgressSkeleton, ScanSheetFallback } from '../../components/TabSkeleton'
 import { UndoToast, type ToastState } from '../../components/UndoToast'
 import {
   fetchAllUserScanMemory,
@@ -15,7 +17,7 @@ import {
 } from '../../lib/data'
 import { getLocalDateKey } from '../../lib/date'
 import { extractCustomMeasures } from '../../lib/foodUnits'
-import type { PreparedScanImage } from '../../lib/imagePrep'
+import { releaseScanImages, type PreparedScanImage } from '../../lib/imagePrep'
 import { generateId, getActiveMealSlotForHour, getMealSlotLabel } from '../../lib/meals'
 import type {
   DayType,
@@ -38,11 +40,18 @@ import { DataBackupSheet } from '../profile/DataBackupSheet'
 import { DefaultPlanSheet } from '../profile/DefaultPlanSheet'
 import { ProfileEditorSheet } from '../profile/ProfileEditorSheet'
 import { ResetDataSheet } from '../profile/ResetDataSheet'
-import { ScanCaptureSheet } from '../scan/ScanCaptureSheet'
-import { ScanReviewSheet } from '../scan/ScanReviewSheet'
 import { ProfileTab } from './ProfileTab'
-import { ProgressTab } from './ProgressTab'
 import { TodayTab, type TodayTabHandle } from './TodayTab'
+
+const ProgressTab = lazy(() =>
+  import('./ProgressTab').then((m) => ({ default: m.ProgressTab })),
+)
+const ScanCaptureSheet = lazy(() =>
+  import('../scan/ScanCaptureSheet').then((m) => ({ default: m.ScanCaptureSheet })),
+)
+const ScanReviewSheet = lazy(() =>
+  import('../scan/ScanReviewSheet').then((m) => ({ default: m.ScanReviewSheet })),
+)
 
 interface AppShellProps {
   session: AllowedSession
@@ -259,6 +268,7 @@ export function AppShell({ session }: AppShellProps) {
       {/* Centered mobile-first frame */}
       <div className="mx-auto flex min-h-dvh w-full max-w-[460px] flex-col px-4 pb-32 pt-safe">
         <main className="flex-1">
+          <OfflineBanner />
           {activeTab === 'today' && (
             <TodayTab
               ref={todayRef}
@@ -290,16 +300,18 @@ export function AppShell({ session }: AppShellProps) {
           )}
 
           {activeTab === 'progress' && (
-            <ProgressTab
-              userId={userId}
-              profile={profile}
-              onProfileUpdated={setProfile}
-              onOpenDateInToday={(dateKey) => {
-                setSelectedDate(dateKey)
-                setActiveTab('today')
-              }}
-              onShowToast={showToast}
-            />
+            <Suspense fallback={<ProgressSkeleton />}>
+              <ProgressTab
+                userId={userId}
+                profile={profile}
+                onProfileUpdated={setProfile}
+                onOpenDateInToday={(dateKey) => {
+                  setSelectedDate(dateKey)
+                  setActiveTab('today')
+                }}
+                onShowToast={showToast}
+              />
+            </Suspense>
           )}
 
           {activeTab === 'profile' && (
@@ -595,81 +607,92 @@ export function AppShell({ session }: AppShellProps) {
         }}
       />
 
-      <ScanCaptureSheet
-        open={scanCaptureOpen}
-        userId={userId}
-        selectedDate={selectedDate}
-        oilStyle={profile?.oil_style ?? 'normal'}
-        customMeasures={customMeasures}
-        memory={scanMemory}
-        scansUsedToday={scansUsedToday}
-        dailyLimit={session.allowEntry.daily_scan_limit ?? 10}
-        onClose={() => setScanCaptureOpen(false)}
-        onOpenManualSearch={() => {
-          setScanCaptureOpen(false)
-          setActiveTab('today')
-          window.setTimeout(() => todayRef.current?.openAddSheet(), 50)
-        }}
-        onQuotaUpdated={setScansUsedToday}
-        onScanSuccess={({ result, images, quota }) => {
-          setScansUsedToday(quota.count)
-          setScanResult(result)
-          setScanImages(images)
-          setScanCaptureOpen(false)
-          setScanReviewOpen(true)
-        }}
-      />
+      {scanCaptureOpen && (
+        <Suspense fallback={<ScanSheetFallback />}>
+          <ScanCaptureSheet
+            open={scanCaptureOpen}
+            userId={userId}
+            selectedDate={selectedDate}
+            oilStyle={profile?.oil_style ?? 'normal'}
+            customMeasures={customMeasures}
+            memory={scanMemory}
+            scansUsedToday={scansUsedToday}
+            dailyLimit={session.allowEntry.daily_scan_limit ?? 10}
+            onClose={() => setScanCaptureOpen(false)}
+            onOpenManualSearch={() => {
+              setScanCaptureOpen(false)
+              setActiveTab('today')
+              window.setTimeout(() => todayRef.current?.openAddSheet(), 50)
+            }}
+            onQuotaUpdated={setScansUsedToday}
+            onScanSuccess={({ result, images, quota }) => {
+              setScansUsedToday(quota.count)
+              setScanResult(result)
+              setScanImages(images)
+              setScanCaptureOpen(false)
+              setScanReviewOpen(true)
+            }}
+          />
+        </Suspense>
+      )}
 
-      <ScanReviewSheet
-        open={scanReviewOpen}
-        userId={userId}
-        selectedDate={selectedDate}
-        defaultMealSlot={getActiveMealSlotForHour()}
-        result={scanResult}
-        images={scanImages}
-        foods={foods}
-        recipes={recipes}
-        memory={scanMemory}
-        defaultPlans={defaultPlans}
-        customMeasures={customMeasures}
-        oilStyle={profile?.oil_style ?? 'normal'}
-        onClose={() => {
-          setScanReviewOpen(false)
-          setScanImages([])
-          setScanResult(null)
-        }}
-        onRetake={() => {
-          setScanReviewOpen(false)
-          setScanImages([])
-          setScanResult(null)
-          setScanCaptureOpen(true)
-        }}
-        onLogged={(count) => {
-          setScanReviewOpen(false)
-          setScanImages([])
-          setScanResult(null)
-          setActiveTab('today')
-          window.setTimeout(() => todayRef.current?.reloadCurrentDate(), 40)
-          showToast({
-            id: generateId(),
-            message: `Logged ${count} item${count === 1 ? '' : 's'} · Photo cleared`,
-          })
-        }}
-        onFoodSaved={handleFoodSaved}
-        onPlanUpdated={handlePlanUpdated}
-        onMemorySaved={(row) => {
-          setScanMemory((prev) => {
-            const idx = prev.findIndex((m) => m.id === row.id || m.pattern_key === row.pattern_key)
-            if (idx === -1) return [row, ...prev]
-            const copy = [...prev]
-            copy[idx] = row
-            return copy
-          })
-        }}
-        onToast={(message) => {
-          showToast({ id: generateId(), message })
-        }}
-      />
+      {scanReviewOpen && (
+        <Suspense fallback={<ScanSheetFallback />}>
+          <ScanReviewSheet
+            open={scanReviewOpen}
+            userId={userId}
+            selectedDate={selectedDate}
+            defaultMealSlot={getActiveMealSlotForHour()}
+            result={scanResult}
+            images={scanImages}
+            foods={foods}
+            recipes={recipes}
+            memory={scanMemory}
+            defaultPlans={defaultPlans}
+            customMeasures={customMeasures}
+            oilStyle={profile?.oil_style ?? 'normal'}
+            onClose={() => {
+              releaseScanImages(scanImages)
+              setScanReviewOpen(false)
+              setScanImages([])
+              setScanResult(null)
+            }}
+            onRetake={() => {
+              releaseScanImages(scanImages)
+              setScanReviewOpen(false)
+              setScanImages([])
+              setScanResult(null)
+              setScanCaptureOpen(true)
+            }}
+            onLogged={(count) => {
+              releaseScanImages(scanImages)
+              setScanReviewOpen(false)
+              setScanImages([])
+              setScanResult(null)
+              setActiveTab('today')
+              window.setTimeout(() => todayRef.current?.reloadCurrentDate(), 40)
+              showToast({
+                id: generateId(),
+                message: `Logged ${count} item${count === 1 ? '' : 's'} · Photo cleared`,
+              })
+            }}
+            onFoodSaved={handleFoodSaved}
+            onPlanUpdated={handlePlanUpdated}
+            onMemorySaved={(row) => {
+              setScanMemory((prev) => {
+                const idx = prev.findIndex((m) => m.id === row.id || m.pattern_key === row.pattern_key)
+                if (idx === -1) return [row, ...prev]
+                const copy = [...prev]
+                copy[idx] = row
+                return copy
+              })
+            }}
+            onToast={(message) => {
+              showToast({ id: generateId(), message })
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   )
 }

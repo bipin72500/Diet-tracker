@@ -82,10 +82,16 @@ export function AuthGate({ children }: AuthGateProps) {
 
     let active = true
 
-    supabase.auth.getSession().then(({ data }) => {
-      if (!active) return
-      void verifyAllowlist(data.session)
-    })
+    supabase.auth
+      .getSession()
+      .then(({ data }) => {
+        if (!active) return
+        void verifyAllowlist(data.session)
+      })
+      .catch(() => {
+        if (!active) return
+        setState({ status: 'signed_out' })
+      })
 
     const { data: listener } = supabase.auth.onAuthStateChange(
       (_event, session) => {

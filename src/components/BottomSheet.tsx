@@ -12,6 +12,7 @@ interface BottomSheetProps {
   onClose: () => void
   title: string
   subtitle?: string
+  confirmDismissMessage?: string
   children: ReactNode
 }
 
@@ -22,18 +23,31 @@ export function BottomSheet({
   onClose,
   title,
   subtitle,
+  confirmDismissMessage,
   children,
 }: BottomSheetProps) {
   const [mounted, setMounted] = useState(open)
   const [visible, setVisible] = useState(false)
   const [dragOffset, setDragOffset] = useState(0)
   const [dragging, setDragging] = useState(false)
+  const [confirmingClose, setConfirmingClose] = useState(false)
   const dragStartY = useRef<number | null>(null)
   const panelRef = useRef<HTMLDivElement | null>(null)
 
   if (open && !mounted) {
     setMounted(true)
     setDragOffset(0)
+    setConfirmingClose(false)
+  }
+
+  const requestClose = () => {
+    if (confirmDismissMessage && !confirmingClose) {
+      setDragOffset(0)
+      setConfirmingClose(true)
+      return
+    }
+    setConfirmingClose(false)
+    onClose()
   }
 
   useEffect(() => {
@@ -44,6 +58,7 @@ export function BottomSheet({
     const raf = requestAnimationFrame(() => {
       setVisible(false)
       setDragOffset(0)
+      setConfirmingClose(false)
     })
     const timer = window.setTimeout(() => setMounted(false), 240)
     return () => {
@@ -58,7 +73,14 @@ export function BottomSheet({
     document.body.style.overflow = 'hidden'
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
+      if (event.key === 'Escape') {
+        if (confirmDismissMessage && !confirmingClose) {
+          setConfirmingClose(true)
+        } else {
+          setConfirmingClose(false)
+          onClose()
+        }
+      }
     }
     window.addEventListener('keydown', handleKeyDown)
     panelRef.current?.focus({ preventScroll: true })
@@ -67,7 +89,7 @@ export function BottomSheet({
       document.body.style.overflow = previousOverflow
       window.removeEventListener('keydown', handleKeyDown)
     }
-  }, [open, onClose])
+  }, [open, onClose, confirmDismissMessage, confirmingClose])
 
   const handlePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     dragStartY.current = event.clientY
@@ -92,7 +114,7 @@ export function BottomSheet({
       // Ignore if pointer capture already released.
     }
     if (delta >= DISMISS_THRESHOLD_PX) {
-      onClose()
+      requestClose()
     } else {
       setDragOffset(0)
     }
@@ -111,7 +133,7 @@ export function BottomSheet({
       <button
         type="button"
         aria-label="Close sheet"
-        onClick={onClose}
+        onClick={requestClose}
         className={`absolute inset-0 cursor-default bg-[var(--backdrop)] backdrop-blur-[2px] transition-opacity duration-200 ${
           visible ? 'opacity-100' : 'opacity-0'
         }`}
@@ -159,13 +181,38 @@ export function BottomSheet({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={requestClose}
             aria-label="Close"
-            className="theme-transition inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] active:scale-95"
+            className="theme-transition inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] active:scale-95"
           >
-            <X className="h-4 w-4" />
+            <X className="h-4.5 w-4.5" />
           </button>
         </div>
+
+        {confirmingClose && confirmDismissMessage && (
+          <div className="mx-5 mb-3 flex items-center justify-between gap-2 rounded-2xl border border-[var(--warn)]/35 bg-[var(--warn-soft)] px-3.5 py-2.5 text-xs text-[var(--warn)]">
+            <span className="min-w-0 flex-1 leading-snug">{confirmDismissMessage}</span>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setConfirmingClose(false)}
+                className="rounded-lg bg-[var(--surface)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--text-primary)]"
+              >
+                Keep
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmingClose(false)
+                  onClose()
+                }}
+                className="rounded-lg bg-[var(--warn)] px-2.5 py-1.5 text-[11px] font-semibold text-[#181104]"
+              >
+                Discard
+              </button>
+            </div>
+          </div>
+        )}
 
         <div className="flex-1 overflow-y-auto overscroll-contain px-5 pb-6 pt-1 pb-safe">
           {children}

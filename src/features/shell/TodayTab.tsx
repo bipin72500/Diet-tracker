@@ -214,6 +214,9 @@ export const TodayTab = forwardRef<TodayTabHandle, TodayTabProps>(function Today
           pendingSnapshotRef.current = null
         }
       } catch {
+        if (pendingSnapshotRef.current === null) {
+          pendingSnapshotRef.current = snapshot
+        }
         if (activeDateRef.current === snapshot.logDate) {
           setSaveStatus('error')
         }

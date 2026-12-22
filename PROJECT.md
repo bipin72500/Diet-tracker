@@ -89,7 +89,13 @@
 3. **Phase 3 (Complete):** 3-layer manual food engine (Indian starter DB + Hinglish + Open Food Facts/USDA + dynamic units + silent oil auto-estimate + recipes + Smart Defaults)
 4. **Phase 4 (Complete):** Progress charts (7D/30D/90D, no zero-fill), EMA trend weight, adaptive TDEE & suggestion, smart insights, history search, CSV/JSON backup & protected reset
 5. **Phase 5 (Complete):** 5-layer Smart Photo Scan (**no barcode**), RAM-only Netlify Function (`netlify/functions/scan-meal.ts`), atomic scan RPCs, temporary photo pins, 1-line local Hinglish patcher & self-learning `diet_scan_memory`
-6. **Phase 6 (Next):** Final audit, skeletons, offline/error states, build check, Netlify env & PWABuilder check
+6. **Phase 6 (Complete):** Final audit, `ErrorBoundary`, `OfflineBanner`, `BottomSheet` dismiss guard, `React.lazy` code splitting (`ProgressTab`, `ScanCaptureSheet`, `ScanReviewSheet`), hardened SW (`platelog-shell-v2`), Netlify security/cache headers & live launch checklist
+
+## Final Architecture Snapshot
+
+- **Shell & Resilience:** `ErrorBoundary` wraps `AuthGate` → `AppShell`; `OfflineBanner` monitors `online`/`offline`; `TodayTab` stays eager for instant first paint while `ProgressTab` (with `recharts`), `ScanCaptureSheet`, and `ScanReviewSheet` lazy-load with matching skeletons.
+- **PWA & Caching:** `public/sw.js` (`platelog-shell-v2`) strictly skips `/.netlify/`, `/rest/`, `/auth/`, `/sw.js`, `/manifest.webmanifest`, cross-origin, and non-`GET` requests; network-first for HTML navigation, cache-first for immutable `/assets/*`, stale-while-revalidate for `/icons/*`. `netlify.toml` enforces baseline security headers and strict `no-cache` on `sw.js`/`manifest.webmanifest`.
+- **Database & Security:** 9 `diet_*` tables with RLS enabled (`diet_allowed_users` invite-only); 3 `SECURITY DEFINER` RPCs (`diet_is_allowed_user`, `diet_try_consume_scan`, `diet_refund_scan`) executable strictly by `authenticated`; zero IronLog or global Auth modifications.
 
 ## Local Dev & Deployment Notes
 
@@ -97,4 +103,4 @@
 - Optional Layer 2 env var: `VITE_USDA_API_KEY` (blank falls back gracefully to `DEMO_KEY` or skips silently on rate limit).
 - Server-side Netlify Function env vars (NEVER `VITE_` prefixed): `GEMINI_API_KEY`, `GEMINI_MODEL` (plus optional `SUPABASE_URL` / `SUPABASE_ANON_KEY`, falling back to `VITE_SUPABASE_*`).
 - Build command: `npm run build` -> outputs `dist/`.
-- Netlify config: `netlify.toml` with `[functions] directory = "netlify/functions"`, `node_bundler = "esbuild"`, and SPA fallback `/* -> /index.html 200`.
+- Netlify config: `netlify.toml` with `[functions] directory = "netlify/functions"`, `node_bundler = "esbuild"`, security/cache headers, and SPA fallback `/* -> /index.html 200`.
