@@ -226,3 +226,70 @@ export const CUSTOM_UNIT_PRESETS: ReadonlyArray<{
     buildUnits: () => [{ label: 'g', grams: 1, is_default: true }],
   },
 ]
+
+interface YieldRule {
+  match: RegExp
+  rawToCooked: number
+  cookedLabel: string
+}
+
+const YIELD_RULES: readonly YieldRule[] = [
+  { match: /\b(soya|soyabean|nutrela)\b/i, rawToCooked: 2.8, cookedLabel: 'boiled' },
+  { match: /\b(white rice|brown rice|jeera rice|rice|chawal)\b/i, rawToCooked: 2.7, cookedLabel: 'cooked' },
+  { match: /\b(oats|oatmeal)\b/i, rawToCooked: 3.0, cookedLabel: 'cooked' },
+  { match: /\b(dal|daal|dhal|moong|toor|arhar|masoor|chana|urad|rajma|chole)\b/i, rawToCooked: 2.8, cookedLabel: 'cooked' },
+  { match: /\b(chicken|murga)\b/i, rawToCooked: 0.75, cookedLabel: 'cooked' },
+  { match: /\bpaneer\b/i, rawToCooked: 0.9, cookedLabel: 'cooked' },
+]
+
+export interface FoodYieldInfo {
+  badge: 'Raw / Dry' | 'Cooked' | null
+  hint: string | null
+  factor: number | null
+}
+
+/**
+ * Computes Raw/Dry vs Cooked badge and a live yield conversion hint
+ * for core Indian staples (soya ~2.8x, rice ~2.7x, dals ~2.8x, oats ~3.0x, chicken ~0.75x, paneer ~0.9x).
+ */
+export function getFoodYieldInfo(
+  name: string,
+  defaultState: string | null | undefined,
+  gramsEquiv: number | null,
+): FoodYieldInfo {
+  const lower = name.toLowerCase()
+  const isRaw =
+    defaultState === 'raw' || /\b(raw|dry|uncooked)\b/i.test(lower)
+  const isCooked =
+    defaultState === 'cooked' || /\b(cooked|boiled|steamed|porridge|curry|sabzi|bhurji|tadka|makhani)\b/i.test(lower)
+
+  // Skip composite drinks/flours/chillas where plain yield factor would mislead
+  const skipHint = /\b(drink|flour|atta|besan|chilla|paratha|biryani|pulao|khichdi|roasted|sprouts|milk|shake|powder)\b/i.test(lower)
+  const rule = skipHint ? null : YIELD_RULES.find((r) => r.match.test(lower)) ?? null
+
+  const badge: FoodYieldInfo['badge'] = isRaw
+    ? 'Raw / Dry'
+    : isCooked
+      ? 'Cooked'
+      : null
+
+  if (!rule || !badge || !gramsEquiv || gramsEquiv <= 0) {
+    return { badge, hint: null, factor: rule?.rawToCooked ?? null }
+  }
+
+  if (badge === 'Raw / Dry') {
+    const cookedG = Math.round(gramsEquiv * rule.rawToCooked)
+    return {
+      badge,
+      factor: rule.rawToCooked,
+      hint: `${Math.round(gramsEquiv)}g raw ≈ ${cookedG}g ${rule.cookedLabel}`,
+    }
+  }
+
+  const rawG = Math.round(gramsEquiv / rule.rawToCooked)
+  return {
+    badge,
+    factor: rule.rawToCooked,
+    hint: `${Math.round(gramsEquiv)}g ${rule.cookedLabel} ≈ ${rawG}g raw/dry`,
+  }
+}

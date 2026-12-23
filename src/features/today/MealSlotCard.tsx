@@ -19,6 +19,7 @@ import type { DietEntry, MealSlot } from '../../types/database'
 interface MealSlotCardProps {
   meta: MealSlotMeta
   entries: DietEntry[]
+  yesterdayCount?: number
   expanded: boolean
   onToggleExpand: () => void
   onToggleEaten: (entry: DietEntry) => void
@@ -31,6 +32,7 @@ interface MealSlotCardProps {
 export function MealSlotCard({
   meta,
   entries,
+  yesterdayCount = 0,
   expanded,
   onToggleExpand,
   onToggleEaten,
@@ -100,6 +102,16 @@ export function MealSlotCard({
         </button>
 
         <div className="flex shrink-0 items-center gap-1.5">
+          {entries.length === 0 && yesterdayCount > 0 && (
+            <button
+              type="button"
+              onClick={() => onCopySlotFromYesterday(meta.id)}
+              className="theme-transition inline-flex items-center gap-1 rounded-full border border-[var(--accent)]/35 bg-[var(--accent-soft)] px-2.5 py-1 text-[10px] font-medium text-[var(--accent-text)] hover:brightness-105 active:scale-95"
+            >
+              <Copy className="h-2.5 w-2.5" />
+              Copy yesterday
+            </button>
+          )}
           {eatenTotals.calories > 0 && (
             <span className="tabular-nums text-xs font-semibold text-[var(--text-primary)]">
               {formatKcal(eatenTotals.calories)}
@@ -166,14 +178,26 @@ export function MealSlotCard({
       {expanded && (
         <div className="border-t border-[var(--border)] px-2 pb-2 pt-1">
           {entries.length === 0 ? (
-            <button
-              type="button"
-              onClick={() => onAddToSlot(meta.id)}
-              className="flex w-full items-center justify-center gap-1.5 rounded-2xl py-3 text-xs font-medium text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--text-secondary)]"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              Add item
-            </button>
+            <div className="flex items-center justify-center gap-2 py-2">
+              <button
+                type="button"
+                onClick={() => onAddToSlot(meta.id)}
+                className="flex flex-1 items-center justify-center gap-1.5 rounded-2xl py-2.5 text-xs font-medium text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--text-secondary)]"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Add item
+              </button>
+              {yesterdayCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => onCopySlotFromYesterday(meta.id)}
+                  className="inline-flex items-center gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2 text-[11px] font-medium text-[var(--accent-text)] hover:border-[var(--accent)]/40"
+                >
+                  <Copy className="h-3 w-3" />
+                  Copy yesterday ({yesterdayCount})
+                </button>
+              )}
+            </div>
           ) : (
             <ul className="divide-y divide-[var(--border)]">
               {entries.map((entry) => (

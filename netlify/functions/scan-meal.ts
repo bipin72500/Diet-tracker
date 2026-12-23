@@ -238,10 +238,10 @@ export function validateScanResult(raw: unknown): ValidatedScanResult | null {
         typeof item.origin_hint === 'string' && VALID_ORIGIN_HINTS.has(item.origin_hint as ValidOriginHint)
           ? (item.origin_hint as ValidOriginHint)
           : 'unknown'
-      const confidence =
-        typeof item.confidence === 'string' && VALID_CONFIDENCE.has(item.confidence as ValidConfidence)
-          ? (item.confidence as ValidConfidence)
-          : 'medium'
+      const rawConf = typeof item.confidence === 'string' ? item.confidence.toLowerCase().trim() : ''
+      const confidence = VALID_CONFIDENCE.has(rawConf as ValidConfidence)
+        ? (rawConf as ValidConfidence)
+        : 'medium'
       const qty = clampNum(item.estimated_qty, 0.05, 5000, 1)
       const grams = clampNum(item.estimated_grams, 1, 5000, 100)
 

@@ -157,10 +157,18 @@ function ScanReviewBody({
     }
   }, [images])
 
-  // Plate / Scale state
-  const [draftItems, setDraftItems] = useState<ScanDraftItem[]>(() =>
+  // Plate / Scale state (single initial match so basePortions IDs match draftItems IDs)
+  const [initialMatched] = useState<ScanDraftItem[]>(() =>
     matchAllPlateComponents(result.plate_items, matchCtx),
   )
+  const [draftItems, setDraftItems] = useState<ScanDraftItem[]>(initialMatched)
+  const basePortions = useMemo(() => {
+    const map: Record<string, { quantity: number; unit: string }> = {}
+    for (const d of initialMatched) {
+      map[d.id] = { quantity: d.quantity, unit: d.unit }
+    }
+    return map
+  }, [initialMatched])
   const [activePinId, setActivePinId] = useState<string | null>(
     result.plate_items[0]?.id ?? null,
   )
@@ -918,10 +926,26 @@ function ScanReviewBody({
                       <span className="shrink-0 rounded-full bg-[var(--surface)] px-1.5 py-0.5 text-[9px] font-medium text-[var(--text-muted)]">
                         {SOURCE_LABELS[item.sourceTag]}
                       </span>
+                      <span
+                        className={`shrink-0 rounded-full px-1.5 py-0.5 text-[9px] font-semibold ${
+                          item.confidence === 'high'
+                            ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                            : item.confidence === 'low'
+                              ? 'bg-[var(--warn-soft)] text-[var(--warn)]'
+                              : 'bg-[var(--surface)] text-[var(--text-muted)]'
+                        }`}
+                      >
+                        {item.confidence === 'high'
+                          ? 'High'
+                          : item.confidence === 'low'
+                            ? 'Check'
+                            : 'Est.'}
+                      </span>
                     </div>
                     <p className="tabular-nums mt-0.5 text-[11px] text-[var(--text-secondary)]">
                       {formatKcal(item.nutrients.calories)} kcal · P{' '}
                       {formatGrams(item.nutrients.protein_g)}g
+                      {item.gramsEquiv ? ` · ~${Math.round(item.gramsEquiv)}g` : ''}
                       {item.autoOilTsp > 0 ? ` · ~${item.autoOilTsp} tsp oil` : ''}
                     </p>
                   </div>
@@ -1009,6 +1033,80 @@ function ScanReviewBody({
                   ))}
                 </select>
 
+                <label className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-[10px] text-[var(--text-muted)]">
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    min={1}
+                    aria-label={`${item.title} grams`}
+                    value={item.gramsEquiv ? Math.round(item.gramsEquiv) : ''}
+                    onChange={(e) => {
+                      const g = Number(e.target.value)
+                      if (!Number.isFinite(g) || g <= 0) return
+                      updateItem(item.id, (prev) =>
+                        recomputeDraftItem(
+                          {
+                            ...prev,
+                            unit: 'g',
+                            quantity: Math.round(g),
+                            availableUnits: prev.availableUnits.some((u) => u.label === 'g')
+                              ? prev.availableUnits
+                              : [...prev.availableUnits, { label: 'g', grams: 1 }],
+                          },
+                          customMeasures,
+                          oilStyle,
+                        ),
+                      )
+                    }}
+                    className="tabular-nums w-11 bg-transparent text-right text-[11px] font-medium text-[var(--text-primary)] focus:outline-none"
+                  />
+                  <span>g</span>
+                </label>
+              </div>
+
+              {/* 1-tap portion multiplier pills */}
+              <div className="mt-2 flex flex-wrap items-center gap-1">
+                {([0.5, 0.75, 1, 1.25, 1.5] as const).map((mult) => {
+                  const base = basePortions[item.id] ?? { quantity: item.quantity, unit: item.unit }
+                  const targetQty = Number(
+                    (
+                      base.unit === 'g' || base.unit === 'ml'
+                        ? Math.round(base.quantity * mult)
+                        : base.quantity * mult
+                    ).toFixed(2),
+                  )
+                  const isActiveMult =
+                    Math.abs(item.quantity - targetQty) < 0.05 && base.unit === item.unit
+                  return (
+                    <button
+                      key={mult}
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        const nextQty = Number(
+                          (base.unit === 'g' || base.unit === 'ml'
+                            ? Math.max(5, Math.round(base.quantity * mult))
+                            : Math.max(0.1, base.quantity * mult)
+                          ).toFixed(2),
+                        )
+                        updateItem(item.id, (prev) =>
+                          recomputeDraftItem(
+                            { ...prev, unit: base.unit, quantity: nextQty },
+                            customMeasures,
+                            oilStyle,
+                          ),
+                        )
+                      }}
+                      className={`tabular-nums rounded-full px-2 py-0.5 text-[10px] font-medium transition-colors ${
+                        isActiveMult
+                          ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                          : 'border border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      {mult}×
+                    </button>
+                  )
+                })}
                 {item.oilTier !== 'none' && (
                   <button
                     type="button"
@@ -1027,7 +1125,7 @@ function ScanReviewBody({
                         preferred_origin: nextOut ? 'outside' : 'home',
                       })
                     }}
-                    className={`rounded-full px-2.5 py-1 text-[10px] font-medium ${
+                    className={`ml-auto rounded-full px-2.5 py-1 text-[10px] font-medium ${
                       item.isOutside
                         ? 'bg-[var(--warn-soft)] text-[var(--warn)]'
                         : 'border border-[var(--border)] bg-[var(--surface)] text-[var(--text-secondary)]'

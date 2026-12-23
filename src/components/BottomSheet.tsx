@@ -18,6 +18,30 @@ interface BottomSheetProps {
 
 const DISMISS_THRESHOLD_PX = 88
 
+let scrollLockCount = 0
+let savedBodyOverflow = ''
+let savedHtmlOverflow = ''
+
+function lockBodyScroll() {
+  if (typeof document === 'undefined') return
+  if (scrollLockCount === 0) {
+    savedBodyOverflow = document.body.style.overflow
+    savedHtmlOverflow = document.documentElement.style.overflow
+    document.body.style.overflow = 'hidden'
+    document.documentElement.style.overflow = 'hidden'
+  }
+  scrollLockCount += 1
+}
+
+function unlockBodyScroll() {
+  if (typeof document === 'undefined' || scrollLockCount === 0) return
+  scrollLockCount -= 1
+  if (scrollLockCount === 0) {
+    document.body.style.overflow = savedBodyOverflow
+    document.documentElement.style.overflow = savedHtmlOverflow
+  }
+}
+
 export function BottomSheet({
   open,
   onClose,
@@ -33,6 +57,13 @@ export function BottomSheet({
   const [confirmingClose, setConfirmingClose] = useState(false)
   const dragStartY = useRef<number | null>(null)
   const panelRef = useRef<HTMLDivElement | null>(null)
+  const onCloseRef = useRef(onClose)
+  const historyIdRef = useRef<string | null>(null)
+  const closedByPopRef = useRef(false)
+
+  useEffect(() => {
+    onCloseRef.current = onClose
+  }, [onClose])
 
   if (open && !mounted) {
     setMounted(true)
@@ -67,10 +98,45 @@ export function BottomSheet({
     }
   }, [open])
 
+  // Android hardware/gesture Back closes active sheet instead of exiting the PWA
   useEffect(() => {
     if (!open) return
-    const previousOverflow = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
+    const sheetId = `s-${Math.random().toString(36).slice(2, 9)}`
+    historyIdRef.current = sheetId
+    closedByPopRef.current = false
+    try {
+      window.history.pushState({ ...(window.history.state ?? {}), platelogSheet: sheetId }, '')
+    } catch {
+      // Non-fatal in restricted contexts
+    }
+
+    const handlePopState = () => {
+      if (historyIdRef.current === sheetId) {
+        closedByPopRef.current = true
+        historyIdRef.current = null
+        onCloseRef.current()
+      }
+    }
+    window.addEventListener('popstate', handlePopState)
+
+    return () => {
+      window.removeEventListener('popstate', handlePopState)
+      if (!closedByPopRef.current && historyIdRef.current === sheetId) {
+        historyIdRef.current = null
+        try {
+          if (window.history.state?.platelogSheet === sheetId) {
+            window.history.back()
+          }
+        } catch {
+          // Non-fatal
+        }
+      }
+    }
+  }, [open])
+
+  useEffect(() => {
+    if (!open) return
+    lockBodyScroll()
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
@@ -86,7 +152,7 @@ export function BottomSheet({
     panelRef.current?.focus({ preventScroll: true })
 
     return () => {
-      document.body.style.overflow = previousOverflow
+      unlockBodyScroll()
       window.removeEventListener('keydown', handleKeyDown)
     }
   }, [open, onClose, confirmDismissMessage, confirmingClose])

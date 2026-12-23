@@ -96,6 +96,7 @@ interface TodayTabProps {
   onEntryLoggedTitle: (title: string) => void
   onOpenCustomFood: (initialName: string) => void
   onOpenRecipeBuilder: () => void
+  onRecipeSaved?: (recipe: DietRecipe) => void
   onOpenScan?: () => void
   onPlanUpdated: (updated: DietDefaultPlan) => void
   onOpenProfileEditor: () => void
@@ -140,6 +141,7 @@ export const TodayTab = forwardRef<TodayTabHandle, TodayTabProps>(function Today
     onEntryLoggedTitle,
     onOpenCustomFood,
     onOpenRecipeBuilder,
+    onRecipeSaved,
     onOpenScan,
     onPlanUpdated,
     onOpenProfileEditor,
@@ -155,6 +157,13 @@ export const TodayTab = forwardRef<TodayTabHandle, TodayTabProps>(function Today
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [entries, setEntries] = useState<DietEntry[]>([])
+  const [yesterdayCounts, setYesterdayCounts] = useState<Record<MealSlot, number>>({
+    breakfast: 0,
+    lunch: 0,
+    snack: 0,
+    dinner: 0,
+    other: 0,
+  })
   const [dayType, setDayType] = useState<DayType>('workout')
   const [waterMl, setWaterMl] = useState(0)
   const [bodyweightInput, setBodyweightInput] = useState('')
@@ -165,6 +174,7 @@ export const TodayTab = forwardRef<TodayTabHandle, TodayTabProps>(function Today
   const [reloadTick, setReloadTick] = useState(0)
   const [saveStatus, setSaveStatus] = useState<SaveStatus>('idle')
   const [copyingYesterday, setCopyingYesterday] = useState(false)
+  const [showConsumedMacros, setShowConsumedMacros] = useState(false)
 
   // Meal slot accordion state (time-aware default)
   const [expandedOverrides, setExpandedOverrides] = useState<Record<string, boolean>>(
@@ -321,14 +331,28 @@ export const TodayTab = forwardRef<TodayTabHandle, TodayTabProps>(function Today
       setExpandedOverrides({})
 
       try {
-        const [logRow, entryRows] = await Promise.all([
+        const yesterdayKey = shiftDateKey(targetDate, -1)
+        const [logRow, entryRows, yestRows] = await Promise.all([
           fetchDailyLog(userId, targetDate),
           fetchEntriesForDate(userId, targetDate),
+          fetchEntriesForDate(userId, yesterdayKey).catch(() => [] as DietEntry[]),
         ])
 
         if (cancelled || seq !== loadSeqRef.current || activeDateRef.current !== targetDate) {
           return
         }
+
+        const counts: Record<MealSlot, number> = {
+          breakfast: 0,
+          lunch: 0,
+          snack: 0,
+          dinner: 0,
+          other: 0,
+        }
+        for (const r of yestRows) {
+          counts[normalizeMealSlot(r.meal_slot)] += 1
+        }
+        setYesterdayCounts(counts)
 
         const resolvedDayType: DayType = logRow?.day_type === 'rest' ? 'rest' : 'workout'
         currentLogIdRef.current = logRow?.id ?? generateId()
@@ -992,38 +1016,56 @@ export const TodayTab = forwardRef<TodayTabHandle, TodayTabProps>(function Today
               <CalorieRing
                 consumed={consumed.calories}
                 target={activeTargets.calories}
+                showConsumed={showConsumedMacros}
+                onToggle={() => setShowConsumedMacros((prev) => !prev)}
               />
 
               {/* Subtle target readout */}
-              <div className="tabular-nums mt-2 flex items-center gap-3 text-[11px] text-[var(--text-muted)]">
+              <div className="tabular-nums mt-2 flex items-center gap-2 text-[11px] text-[var(--text-muted)]">
                 <span>Eaten {formatKcal(consumed.calories)}</span>
                 <span aria-hidden="true">·</span>
                 <span>Target {formatKcal(activeTargets.calories)} kcal</span>
+                <button
+                  type="button"
+                  onClick={() => setShowConsumedMacros((prev) => !prev)}
+                  className="ml-1 rounded-full border border-[var(--border)] bg-[var(--surface-subtle)] px-2 py-0.5 text-[10px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                >
+                  {showConsumedMacros ? 'Eaten' : 'Remaining'}
+                </button>
               </div>
 
-              {/* 4 thin macro micro-bars */}
-              <div className="mt-5 grid w-full grid-cols-2 gap-x-4 gap-y-3">
+              {/* 4 thin macro micro-bars (tap to flip Eaten / Remaining) */}
+              <button
+                type="button"
+                onClick={() => setShowConsumedMacros((prev) => !prev)}
+                aria-label="Toggle eaten or remaining macro targets"
+                className="mt-5 grid w-full grid-cols-2 gap-x-4 gap-y-3 text-left"
+              >
                 <MacroMicroBar
                   label="Protein"
                   consumed={consumed.protein_g}
                   target={activeTargets.protein_g}
+                  showRemaining={!showConsumedMacros}
                 />
                 <MacroMicroBar
                   label="Carbs"
                   consumed={consumed.carbs_g}
                   target={activeTargets.carbs_g}
+                  showRemaining={!showConsumedMacros}
                 />
                 <MacroMicroBar
                   label="Fats"
                   consumed={consumed.fat_g}
                   target={activeTargets.fat_g}
+                  showRemaining={!showConsumedMacros}
                 />
                 <MacroMicroBar
                   label="Fiber"
                   consumed={consumed.fiber_g}
                   target={activeTargets.fiber_g}
+                  showRemaining={!showConsumedMacros}
                 />
-              </div>
+              </button>
 
               {/* Slim single-line Water Strip */}
               <div className="mt-4 flex w-full items-center justify-between gap-2 rounded-2xl border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2">
@@ -1180,6 +1222,7 @@ export const TodayTab = forwardRef<TodayTabHandle, TodayTabProps>(function Today
                 key={slotMeta.id}
                 meta={slotMeta}
                 entries={groupedEntries[slotMeta.id]}
+                yesterdayCount={yesterdayCounts[slotMeta.id]}
                 expanded={isSlotExpanded(slotMeta.id)}
                 onToggleExpand={() =>
                   setExpandedOverrides((prev) => ({
@@ -1221,6 +1264,7 @@ export const TodayTab = forwardRef<TodayTabHandle, TodayTabProps>(function Today
         onFoodCached={onFoodCached}
         onOpenCustomFood={onOpenCustomFood}
         onOpenRecipeBuilder={onOpenRecipeBuilder}
+        onRecipeSaved={onRecipeSaved}
         onOpenScan={onOpenScan}
       />
 
@@ -1243,10 +1287,12 @@ function MacroMicroBar({
   label,
   consumed,
   target,
+  showRemaining = false,
 }: {
   label: string
   consumed: number
   target: number
+  showRemaining?: boolean
 }) {
   const balance = computeBalance(consumed, target)
   const pct = Math.min(100, Math.round(balance.ratio * 100))
@@ -1260,11 +1306,27 @@ function MacroMicroBar({
             balance.isOver ? 'text-[var(--warn)]' : 'text-[var(--text-primary)]'
           }`}
         >
-          {formatGrams(balance.consumed)}
-          <span className="text-[var(--text-muted)]">
-            {' '}
-            / {Math.round(balance.target)}g
-          </span>
+          {showRemaining ? (
+            balance.isOver ? (
+              <>
+                +{formatGrams(balance.over)}g{' '}
+                <span className="text-[10px] opacity-85">over</span>
+              </>
+            ) : (
+              <>
+                {formatGrams(balance.remaining)}g{' '}
+                <span className="text-[var(--text-muted)]">left</span>
+              </>
+            )
+          ) : (
+            <>
+              {formatGrams(balance.consumed)}
+              <span className="text-[var(--text-muted)]">
+                {' '}
+                / {Math.round(balance.target)}g
+              </span>
+            </>
+          )}
         </span>
       </div>
       <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--border-strong)]">

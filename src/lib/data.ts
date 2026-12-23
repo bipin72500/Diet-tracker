@@ -174,16 +174,87 @@ export async function upsertProfile(
   return data as DietProfile
 }
 
-export async function fetchFoods(userId: string): Promise<DietFood[]> {
+const GLOBAL_FOODS_CACHE_KEY = 'platelog_global_foods_v1'
+const GLOBAL_FOODS_CACHE_TTL_MS = 12 * 60 * 60 * 1000 // 12 hours
+
+interface CachedGlobalFoodsPayload {
+  v: 1
+  savedAt: number
+  foods: DietFood[]
+}
+
+/** Reads cached global starter foods from localStorage for ~0ms initial Food Picker paint. */
+export function readGlobalFoodsCache(): { foods: DietFood[]; isFresh: boolean } {
+  if (typeof window === 'undefined') return { foods: [], isFresh: false }
+  try {
+    const raw = window.localStorage.getItem(GLOBAL_FOODS_CACHE_KEY)
+    if (!raw) return { foods: [], isFresh: false }
+    const parsed = JSON.parse(raw) as Partial<CachedGlobalFoodsPayload>
+    if (parsed.v !== 1 || !Array.isArray(parsed.foods) || typeof parsed.savedAt !== 'number') {
+      return { foods: [], isFresh: false }
+    }
+    const normalized = parsed.foods.map((row) =>
+      normalizeFoodRow(row as unknown as Record<string, unknown>),
+    )
+    const isFresh = Date.now() - parsed.savedAt < GLOBAL_FOODS_CACHE_TTL_MS
+    return { foods: normalized, isFresh }
+  } catch {
+    return { foods: [], isFresh: false }
+  }
+}
+
+function writeGlobalFoodsCache(globalFoods: DietFood[]): void {
+  if (typeof window === 'undefined') return
+  try {
+    const payload: CachedGlobalFoodsPayload = {
+      v: 1,
+      savedAt: Date.now(),
+      foods: globalFoods,
+    }
+    window.localStorage.setItem(GLOBAL_FOODS_CACHE_KEY, JSON.stringify(payload))
+  } catch {
+    // Non-fatal storage quota error
+  }
+}
+
+export async function fetchFoods(
+  userId: string,
+  options?: { forceRefreshGlobal?: boolean },
+): Promise<DietFood[]> {
   const client = requireClient()
+  const cached = readGlobalFoodsCache()
+
+  if (!options?.forceRefreshGlobal && cached.isFresh && cached.foods.length > 0) {
+    // Fast path: fetch only personal foods while reusing fresh 12h global starter cache
+    const { data, error } = await client
+      .from('diet_foods')
+      .select('*')
+      .eq('user_id', userId)
+      .order('name', { ascending: true })
+
+    if (error) throw error
+    const personal = (data ?? []).map((row) =>
+      normalizeFoodRow(row as Record<string, unknown>),
+    )
+    return [...personal, ...cached.foods].sort((a, b) => a.name.localeCompare(b.name))
+  }
+
   const { data, error } = await client
     .from('diet_foods')
     .select('*')
     .or(`user_id.is.null,user_id.eq.${userId}`)
     .order('name', { ascending: true })
 
-  if (error) throw error
-  return (data ?? []).map((row) => normalizeFoodRow(row as Record<string, unknown>))
+  if (error) {
+    if (cached.foods.length > 0) return cached.foods
+    throw error
+  }
+  const all = (data ?? []).map((row) => normalizeFoodRow(row as Record<string, unknown>))
+  const globalOnly = all.filter((f) => f.user_id === null)
+  if (globalOnly.length > 0) {
+    writeGlobalFoodsCache(globalOnly)
+  }
+  return all
 }
 
 export async function upsertUserFood(params: {

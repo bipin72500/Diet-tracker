@@ -13,6 +13,7 @@ import {
   fetchRecentEntryFrequency,
   fetchRecipes,
   fetchTodayScanUsage,
+  readGlobalFoodsCache,
   upsertDefaultPlanSlot,
 } from '../../lib/data'
 import { getLocalDateKey } from '../../lib/date'
@@ -66,8 +67,8 @@ export function AppShell({ session }: AppShellProps) {
   const [defaultPlans, setDefaultPlans] = useState<DietDefaultPlan[]>([])
   const [plansLoaded, setPlansLoaded] = useState(false)
 
-  // Session-cached food engine state (Layer 1)
-  const [foods, setFoods] = useState<DietFood[]>([])
+  // Session-cached food engine state (Layer 1 — ~0ms initial hydration from 12h global cache)
+  const [foods, setFoods] = useState<DietFood[]>(() => readGlobalFoodsCache().foods)
   const [recipes, setRecipes] = useState<DietRecipe[]>([])
   const [recentFreq, setRecentFreq] = useState<Record<string, number>>({})
 
@@ -115,7 +116,7 @@ export function AppShell({ session }: AppShellProps) {
     toastTimerRef.current = window.setTimeout(() => {
       setToast(null)
       toastTimerRef.current = null
-    }, 4500)
+    }, 4000)
   }, [])
 
   const dismissToast = useCallback(() => {
@@ -292,6 +293,7 @@ export function AppShell({ session }: AppShellProps) {
                 setEditingRecipe(null)
                 setRecipeBuilderOpen(true)
               }}
+              onRecipeSaved={handleRecipeSaved}
               onOpenScan={() => setScanCaptureOpen(true)}
               onPlanUpdated={handlePlanUpdated}
               onOpenProfileEditor={() => setProfileSheetOpen(true)}
@@ -541,6 +543,7 @@ export function AppShell({ session }: AppShellProps) {
         userId={userId}
         initialName={customFoodSeedName}
         editingFood={editingFood}
+        existingFoods={foods}
         onClose={() => {
           setCustomFoodOpen(false)
           setEditingFood(null)

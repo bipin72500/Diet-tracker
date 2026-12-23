@@ -5,10 +5,20 @@ interface CalorieRingProps {
   consumed: number
   target: number
   size?: number
+  showConsumed?: boolean
+  onToggle?: () => void
 }
 
-export function CalorieRing({ consumed, target, size = 164 }: CalorieRingProps) {
-  const [showConsumed, setShowConsumed] = useState(false)
+export function CalorieRing({
+  consumed,
+  target,
+  size = 164,
+  showConsumed: controlledShowConsumed,
+  onToggle,
+}: CalorieRingProps) {
+  const [internalShowConsumed, setInternalShowConsumed] = useState(false)
+  const showConsumed = controlledShowConsumed ?? internalShowConsumed
+  const handleToggle = onToggle ?? (() => setInternalShowConsumed((prev) => !prev))
   const balance = computeBalance(consumed, target)
   const strokeWidth = 11
   const radius = (size - strokeWidth) / 2
@@ -20,7 +30,7 @@ export function CalorieRing({ consumed, target, size = 164 }: CalorieRingProps) 
   return (
     <button
       type="button"
-      onClick={() => setShowConsumed((prev) => !prev)}
+      onClick={handleToggle}
       aria-label={
         showConsumed
           ? 'Showing consumed calories. Tap to show remaining calories.'

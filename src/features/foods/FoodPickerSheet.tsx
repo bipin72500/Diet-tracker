@@ -1,4 +1,5 @@
 import {
+  BookmarkPlus,
   Camera,
   ChevronLeft,
   ChefHat,
@@ -9,10 +10,11 @@ import {
   Search,
   Sparkles,
   Utensils,
+  X,
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { BottomSheet } from '../../components/BottomSheet'
-import { upsertUserFood } from '../../lib/data'
+import { upsertRecipe, upsertUserFood } from '../../lib/data'
 import {
   searchExternalFoods,
   type ExternalFoodCandidate,
@@ -21,9 +23,10 @@ import { rankLayer1Items } from '../../lib/foodSearch'
 import {
   computeFoodNutrients,
   getDefaultUnit,
+  getFoodYieldInfo,
   resolveUnitGrams,
 } from '../../lib/foodUnits'
-import { MEAL_SLOTS } from '../../lib/meals'
+import { generateId, gentleHaptic, MEAL_SLOTS } from '../../lib/meals'
 import {
   formatGrams,
   formatKcal,
@@ -45,6 +48,36 @@ import type {
   NutrientValues,
   OilStyle,
 } from '../../types/database'
+
+const LAST_USED_KEY = 'platelog_last_used_food_v1'
+interface LastUsedEntry {
+  qty: string
+  unit: string
+  oilPreset: number | null
+}
+function readLastUsedMap(): Record<string, LastUsedEntry> {
+  if (typeof window === 'undefined') return {}
+  try {
+    const raw = window.localStorage.getItem(LAST_USED_KEY)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw) as unknown
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, LastUsedEntry>)
+      : {}
+  } catch {
+    return {}
+  }
+}
+function saveLastUsedEntry(foodId: string, entry: LastUsedEntry): void {
+  if (!foodId || typeof window === 'undefined') return
+  try {
+    const map = readLastUsedMap()
+    map[foodId] = entry
+    window.localStorage.setItem(LAST_USED_KEY, JSON.stringify(map))
+  } catch {
+    // Non-fatal
+  }
+}
 
 export interface FoodPickResult {
   mealSlot: MealSlot
@@ -78,6 +111,7 @@ interface FoodPickerSheetProps {
   onOpenCustomFood: (initialName: string) => void
   onOpenRecipeBuilder: () => void
   onOpenScan?: () => void
+  onRecipeSaved?: (recipe: DietRecipe) => void
 }
 
 type SelectedTarget =
@@ -102,6 +136,7 @@ export function FoodPickerSheet({
   onOpenCustomFood,
   onOpenRecipeBuilder,
   onOpenScan,
+  onRecipeSaved,
 }: FoodPickerSheetProps) {
   return (
     <BottomSheet
@@ -127,6 +162,7 @@ export function FoodPickerSheet({
           onOpenCustomFood={onOpenCustomFood}
           onOpenRecipeBuilder={onOpenRecipeBuilder}
           onOpenScan={onOpenScan}
+          onRecipeSaved={onRecipeSaved}
         />
       )}
     </BottomSheet>
@@ -148,6 +184,7 @@ function FoodPickerBody({
   onOpenCustomFood,
   onOpenRecipeBuilder,
   onOpenScan,
+  onRecipeSaved,
 }: Omit<FoodPickerSheetProps, 'open' | 'subtitle'>) {
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<'all' | 'recipes' | 'custom'>('all')
@@ -178,6 +215,8 @@ function FoodPickerBody({
     fiber_g: 0,
   })
   const [submitting, setSubmitting] = useState(false)
+  const [savingCombo, setSavingCombo] = useState(false)
+  const [comboSavedMsg, setComboSavedMsg] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   const layer1 = useMemo(
@@ -192,6 +231,43 @@ function FoodPickerBody({
       }),
     [filter, foods, mealSlot, query, recentFreq, recipes],
   )
+
+  const frequentChips = useMemo(() => {
+    const entries = Object.entries(recentFreq)
+      .filter(([, count]) => count > 0)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 12)
+    const chips: Array<
+      | { kind: 'food'; food: DietFood; key: string; label: string; sub: string }
+      | { kind: 'recipe'; recipe: DietRecipe; key: string; label: string; sub: string }
+    > = []
+    for (const [normTitle] of entries) {
+      if (chips.length >= 8) break
+      const recipe = recipes.find((r) => r.title.toLowerCase().trim() === normTitle)
+      if (recipe) {
+        chips.push({
+          kind: 'recipe',
+          recipe,
+          key: `r-${recipe.id}`,
+          label: recipe.title,
+          sub: `1 ${recipe.unit_label || 'serving'}`,
+        })
+        continue
+      }
+      const food = foods.find((f) => f.name.toLowerCase().trim() === normTitle)
+      if (food) {
+        const defUnit = getDefaultUnit(food.units)
+        chips.push({
+          kind: 'food',
+          food,
+          key: `f-${food.id}`,
+          label: food.name,
+          sub: `1 ${defUnit.label}`,
+        })
+      }
+    }
+    return chips
+  }, [foods, recentFreq, recipes])
 
   const trimmedQuery = query.trim()
 
@@ -235,10 +311,17 @@ function FoodPickerBody({
 
   const openFoodConfig = (food: DietFood) => {
     setSelected({ kind: 'food', food })
-    setUnit(getDefaultUnit(food.units))
-    setQuantity('1')
+    const saved = food.id ? readLastUsedMap()[food.id] : undefined
+    const matchedUnit = saved
+      ? food.units.find((u) => u.label.toLowerCase() === saved.unit.toLowerCase())
+      : undefined
+    setUnit(matchedUnit ?? getDefaultUnit(food.units))
+    setQuantity(saved && safeNum(saved.qty) > 0 ? saved.qty : '1')
     setIsOutside(false)
-    setOilOverride(null)
+    setOilOverride(
+      saved && typeof saved.oilPreset === 'number' ? saved.oilPreset : null,
+    )
+    setComboSavedMsg(null)
     setIsEaten(mode === 'entry')
     setError(null)
   }
@@ -323,6 +406,7 @@ function FoodPickerBody({
         gramsEquiv: null,
         oilTier: 'none' as const,
         autoOilTsp: 0,
+        yieldInfo: { badge: null, hint: null, factor: null },
         finalNutrients: manualMacros,
       }
     }
@@ -338,6 +422,7 @@ function FoodPickerBody({
         gramsEquiv: null,
         oilTier: 'none' as const,
         autoOilTsp: 0,
+        yieldInfo: { badge: null, hint: null, factor: null },
         finalNutrients,
       }
     }
@@ -357,14 +442,150 @@ function FoodPickerBody({
     })
     const activeOilTsp = oilOverride !== null ? oilOverride : estimatedTsp
     const finalNutrients = applyOilDelta(nutrients, activeOilTsp)
+    const yieldInfo = getFoodYieldInfo(
+      selected.food.name,
+      selected.food.default_state,
+      grams_equiv,
+    )
 
     return {
       gramsEquiv: grams_equiv,
       oilTier,
       autoOilTsp: activeOilTsp,
+      yieldInfo,
       finalNutrients,
     }
   }, [customMeasures, isOutside, manualMacros, oilOverride, oilStyle, quantity, selected, unit])
+
+  const handleQuickChipAdd = async (
+    chip:
+      | { kind: 'food'; food: DietFood }
+      | { kind: 'recipe'; recipe: DietRecipe },
+  ) => {
+    if (submitting) return
+    setSubmitting(true)
+    setError(null)
+    try {
+      if (chip.kind === 'recipe') {
+        const baseServ = chip.recipe.servings > 0 ? chip.recipe.servings : 1
+        const nutrients = scaleNutrients(chip.recipe.computed_totals, baseServ, 1)
+        await onPick({
+          mealSlot,
+          foodId: null,
+          recipeId: chip.recipe.id,
+          title: chip.recipe.title,
+          quantity: 1,
+          unit: chip.recipe.unit_label || 'serving',
+          gramsEquiv: null,
+          isOutside: false,
+          isEaten: mode === 'entry',
+          autoOilTsp: null,
+          sourceTag: 'recipe',
+          nutrients,
+        })
+      } else {
+        const defUnit = getDefaultUnit(chip.food.units)
+        const { grams_equiv, nutrients } = computeFoodNutrients(
+          chip.food.per_100g,
+          1,
+          defUnit,
+          customMeasures,
+        )
+        const tier = detectOilTier(chip.food)
+        const tsp = estimateOilTsp({
+          tier,
+          oilStyle,
+          isOutside: false,
+          gramsEquiv: grams_equiv,
+        })
+        const finalN = applyOilDelta(nutrients, tsp)
+        await onPick({
+          mealSlot,
+          foodId: chip.food.id || null,
+          recipeId: null,
+          title: chip.food.name,
+          quantity: 1,
+          unit: defUnit.label,
+          gramsEquiv: Number(grams_equiv.toFixed(1)),
+          isOutside: false,
+          isEaten: mode === 'entry',
+          autoOilTsp: tsp > 0 ? tsp : null,
+          sourceTag: chip.food.source || 'manual',
+          nutrients: {
+            calories: Number(finalN.calories.toFixed(1)),
+            protein_g: Number(finalN.protein_g.toFixed(1)),
+            carbs_g: Number(finalN.carbs_g.toFixed(1)),
+            fat_g: Number(finalN.fat_g.toFixed(1)),
+            fiber_g: Number(finalN.fiber_g.toFixed(1)),
+          },
+        })
+      }
+      gentleHaptic(10)
+      onClose()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to add item.')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const handleSaveAsCombo = async () => {
+    if (!selected || selected.kind !== 'food' || savingCombo) return
+    const qty = safeNum(quantity)
+    if (qty <= 0) return
+    setSavingCombo(true)
+    setComboSavedMsg(null)
+    setError(null)
+    try {
+      const oilTag =
+        preview.autoOilTsp > 0 ? ` + ${formatOilLabel(preview.autoOilTsp)} oil` : ''
+      const comboTitle = `${selected.food.name} (${qty} ${unit.label}${oilTag})`
+      const saved = await upsertRecipe({
+        userId,
+        title: comboTitle.slice(0, 80),
+        ingredients: [
+          {
+            id: generateId(),
+            food_id: selected.food.id || null,
+            name: selected.food.name,
+            quantity: qty,
+            unit: unit.label,
+            grams_equiv: preview.gramsEquiv ?? qty,
+            per_100g: {
+              calories: Number((selected.food.per_100g.calories ?? 0).toFixed(1)),
+              protein_g: Number((selected.food.per_100g.protein_g ?? 0).toFixed(1)),
+              carbs_g: Number((selected.food.per_100g.carbs_g ?? 0).toFixed(1)),
+              fat_g: Number((selected.food.per_100g.fat_g ?? 0).toFixed(1)),
+              fiber_g: Number((selected.food.per_100g.fiber_g ?? 0).toFixed(1)),
+            },
+            units: selected.food.units,
+            nutrients: {
+              calories: Number(preview.finalNutrients.calories.toFixed(1)),
+              protein_g: Number(preview.finalNutrients.protein_g.toFixed(1)),
+              carbs_g: Number(preview.finalNutrients.carbs_g.toFixed(1)),
+              fat_g: Number(preview.finalNutrients.fat_g.toFixed(1)),
+              fiber_g: Number(preview.finalNutrients.fiber_g.toFixed(1)),
+            },
+          },
+        ],
+        servings: 1,
+        unitLabel: 'combo',
+        computedTotals: {
+          calories: Number(preview.finalNutrients.calories.toFixed(1)),
+          protein_g: Number(preview.finalNutrients.protein_g.toFixed(1)),
+          carbs_g: Number(preview.finalNutrients.carbs_g.toFixed(1)),
+          fat_g: Number(preview.finalNutrients.fat_g.toFixed(1)),
+          fiber_g: Number(preview.finalNutrients.fiber_g.toFixed(1)),
+        },
+      })
+      onRecipeSaved?.(saved)
+      setComboSavedMsg('Saved to Recipes for 1-tap reuse')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to save combo.')
+    } finally {
+      setSavingCombo(false)
+    }
+  }
 
   const handleConfirm = async () => {
     if (!selected || submitting) return
@@ -436,7 +657,15 @@ function FoodPickerBody({
             fiber_g: Number(preview.finalNutrients.fiber_g.toFixed(1)),
           },
         })
+        if (selected.food.id) {
+          saveLastUsedEntry(selected.food.id, {
+            qty: String(qty),
+            unit: unit.label,
+            oilPreset: oilOverride,
+          })
+        }
       }
+      gentleHaptic(10)
       onClose()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to add item.')
@@ -466,13 +695,26 @@ function FoodPickerBody({
         </button>
 
         <div>
-          <h3 className="text-base font-semibold tracking-tight text-[var(--text-primary)]">
-            {titleLabel}
-          </h3>
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-base font-semibold tracking-tight text-[var(--text-primary)]">
+              {titleLabel}
+            </h3>
+            {selected.kind === 'food' && preview.yieldInfo.badge && (
+              <span
+                className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                  preview.yieldInfo.badge === 'Raw / Dry'
+                    ? 'bg-[var(--warn-soft)] text-[var(--warn)]'
+                    : 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                }`}
+              >
+                {preview.yieldInfo.badge}
+              </span>
+            )}
+          </div>
           {selected.kind === 'food' && preview.gramsEquiv !== null && (
             <p className="tabular-nums mt-0.5 text-xs text-[var(--text-muted)]">
               ≈ {Math.round(preview.gramsEquiv)} g total
-              {selected.food.default_state ? ` · ${selected.food.default_state}` : ''}
+              {preview.yieldInfo.hint ? ` · ${preview.yieldInfo.hint}` : selected.food.default_state ? ` · ${selected.food.default_state}` : ''}
             </p>
           )}
         </div>
@@ -615,40 +857,72 @@ function FoodPickerBody({
           )}
         </div>
 
-        {/* Ghar/Bahar & silent oil auto-estimate pill (only for cooked dishes where oil applies) */}
-        {(selected.kind === 'manual' || preview.oilTier !== 'none') && (
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                setIsOutside((prev) => !prev)
-                setOilOverride(null)
-              }}
-              className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
-                isOutside
-                  ? 'border-[var(--warn)]/40 bg-[var(--warn-soft)] text-[var(--warn)]'
-                  : 'border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--text-secondary)]'
-              }`}
-            >
-              {isOutside ? 'Bahar ka' : 'Ghar ka'}
-            </button>
-
-            {preview.oilTier !== 'none' && (
+        {/* 1-tap cooking oil modifier + Ghar/Bahar toggle */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+              Cooking oil (optional)
+            </span>
+            {(selected.kind === 'manual' || preview.oilTier !== 'none') && (
               <button
                 type="button"
                 onClick={() => {
-                  // Cycle: Auto -> 0 tsp (off) -> Auto
-                  setOilOverride((prev) => (prev === 0 ? null : 0))
+                  setIsOutside((prev) => !prev)
+                  setOilOverride(null)
                 }}
-                className="rounded-full border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-1.5 text-[11px] font-medium text-[var(--text-secondary)]"
+                className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                  isOutside
+                    ? 'border-[var(--warn)]/40 bg-[var(--warn-soft)] text-[var(--warn)]'
+                    : 'border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--text-secondary)]'
+                }`}
               >
-                {preview.autoOilTsp > 0
-                  ? `Auto-est: ${formatOilLabel(preview.autoOilTsp)}`
-                  : 'Oil adj: Off (0 tsp)'}
+                {isOutside ? 'Bahar ka' : 'Ghar ka'}
               </button>
             )}
           </div>
-        )}
+          {selected.kind === 'food' && (
+            <div className="grid grid-cols-2 gap-1.5">
+              {(
+                [
+                  { tsp: 0, label: 'Plain / Boiled', meta: '+0g fat · +0 kcal' },
+                  { tsp: 1, label: 'Light ~1 tsp', meta: '+5g fat · +45 kcal' },
+                  { tsp: 2, label: 'Moderate ~2 tsp', meta: '+10g fat · +90 kcal' },
+                  { tsp: 3, label: 'Fried ~1 tbsp', meta: '+15g fat · +135 kcal' },
+                ] as const
+              ).map((opt) => {
+                const active =
+                  oilOverride === opt.tsp ||
+                  (oilOverride === null && Math.round(preview.autoOilTsp) === opt.tsp)
+                return (
+                  <button
+                    key={opt.tsp}
+                    type="button"
+                    onClick={() =>
+                      setOilOverride((prev) => (prev === opt.tsp ? null : opt.tsp))
+                    }
+                    className={`rounded-xl border px-2.5 py-2 text-left transition-colors ${
+                      active
+                        ? 'border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                        : 'border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    <span className="block text-[11px] font-medium leading-tight">
+                      {opt.label}
+                    </span>
+                    <span className="tabular-nums mt-0.5 block text-[10px] opacity-80">
+                      {opt.meta}
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+          )}
+          {selected.kind === 'food' && preview.autoOilTsp > 0 && oilOverride === null && (
+            <p className="text-[10px] text-[var(--text-muted)]">
+              Auto-est: {formatOilLabel(preview.autoOilTsp)} · tap any pill to override
+            </p>
+          )}
+        </div>
 
         {/* Meal slot & Eaten toggle (entry mode only) */}
         {mode === 'entry' && (
@@ -720,6 +994,22 @@ function FoodPickerBody({
             `Add to ${MEAL_SLOTS.find((s) => s.id === mealSlot)?.shortLabel ?? 'Meal'}`
           )}
         </button>
+
+        {selected.kind === 'food' && onRecipeSaved && (
+          <button
+            type="button"
+            disabled={savingCombo}
+            onClick={() => {
+              void handleSaveAsCombo()
+            }}
+            className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] px-4 py-2.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] disabled:opacity-60"
+          >
+            <BookmarkPlus className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+            {savingCombo
+              ? 'Saving combo...'
+              : comboSavedMsg ?? 'Save item + oil as reusable combo'}
+          </button>
+        )}
       </div>
     )
   }
@@ -740,8 +1030,21 @@ function FoodPickerBody({
               setManualOnlineTrigger(0)
             }}
             placeholder="Search roti, anda, paneer, whey..."
-            className="w-full rounded-2xl border border-[var(--border)] bg-[var(--surface-subtle)] py-2.5 pl-10 pr-4 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
+            className="w-full rounded-2xl border border-[var(--border)] bg-[var(--surface-subtle)] py-2.5 pl-10 pr-9 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
           />
+          {query && (
+            <button
+              type="button"
+              aria-label="Clear search"
+              onClick={() => {
+                setQuery('')
+                setManualOnlineTrigger(0)
+              }}
+              className="absolute right-2 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--surface-elevated)] hover:text-[var(--text-primary)]"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
         {onOpenScan && mode === 'entry' && (
           <button
@@ -790,6 +1093,35 @@ function FoodPickerBody({
           Quick manual note
         </button>
       </div>
+
+      {/* 1-tap Recent / Frequent quick-add chips */}
+      {!trimmedQuery && filter === 'all' && frequentChips.length > 0 && (
+        <div className="space-y-1.5">
+          <p className="text-[10px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
+            1-tap repeat
+          </p>
+          <div className="flex gap-1.5 overflow-x-auto pb-1">
+            {frequentChips.map((chip) => (
+              <button
+                key={chip.key}
+                type="button"
+                disabled={submitting}
+                onClick={() => {
+                  void handleQuickChipAdd(chip)
+                }}
+                className="shrink-0 rounded-full border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-1.5 text-left transition-colors hover:border-[var(--accent)]/40 hover:bg-[var(--accent-soft)] disabled:opacity-50"
+              >
+                <span className="block max-w-[140px] truncate text-[11px] font-medium text-[var(--text-primary)]">
+                  + {chip.label}
+                </span>
+                <span className="block text-[9px] text-[var(--text-muted)]">
+                  {chip.sub}
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Layer 1 instant results */}
       <div className="space-y-1.5">
@@ -846,6 +1178,11 @@ function FoodPickerBody({
                 defUnit,
                 customMeasures,
               )
+              const rowYield = getFoodYieldInfo(
+                cand.item.name,
+                cand.item.default_state,
+                sample.grams_equiv,
+              )
               return (
                 <li key={`f-${cand.id}`}>
                   <button
@@ -856,9 +1193,22 @@ function FoodPickerBody({
                     <div className="flex min-w-0 items-center gap-2.5">
                       <Utensils className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
                       <div className="min-w-0">
-                        <p className="truncate text-[13px] font-medium text-[var(--text-primary)]">
-                          {cand.item.name}
-                        </p>
+                        <div className="flex items-center gap-1.5">
+                          <p className="truncate text-[13px] font-medium text-[var(--text-primary)]">
+                            {cand.item.name}
+                          </p>
+                          {rowYield.badge && (
+                            <span
+                              className={`shrink-0 rounded-full px-1.5 py-0.5 text-[9px] font-medium ${
+                                rowYield.badge === 'Raw / Dry'
+                                  ? 'bg-[var(--warn-soft)] text-[var(--warn)]'
+                                  : 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                              }`}
+                            >
+                              {rowYield.badge === 'Raw / Dry' ? 'Raw' : 'Cooked'}
+                            </span>
+                          )}
+                        </div>
                         <p className="tabular-nums truncate text-[11px] text-[var(--text-muted)]">
                           1 {defUnit.label} · {formatGrams(sample.nutrients.protein_g)}g P
                           {cand.item.user_id ? ' · Personal' : ''}

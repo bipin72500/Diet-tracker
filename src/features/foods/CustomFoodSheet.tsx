@@ -1,7 +1,8 @@
-import { Loader2 } from 'lucide-react'
-import { useState } from 'react'
+import { AlertTriangle, Loader2 } from 'lucide-react'
+import { useMemo, useState } from 'react'
 import { BottomSheet } from '../../components/BottomSheet'
 import { upsertUserFood } from '../../lib/data'
+import { normalizeQuery } from '../../lib/foodSearch'
 import { CUSTOM_UNIT_PRESETS } from '../../lib/foodUnits'
 import { safeNum } from '../../lib/nutrition'
 import type { DietFood, FoodState } from '../../types/database'
@@ -11,8 +12,44 @@ interface CustomFoodSheetProps {
   userId: string
   initialName?: string
   editingFood?: DietFood | null
+  existingFoods?: readonly DietFood[]
   onClose: () => void
   onSaved: (food: DietFood) => void
+}
+
+function findSimilarFood(
+  rawName: string,
+  foods: readonly DietFood[],
+  excludeId?: string,
+): DietFood | null {
+  const norm = normalizeQuery(rawName)
+  if (norm.length < 3) return null
+  const tokens = new Set(norm.split(' ').filter((t) => t.length >= 2))
+
+  let best: { food: DietFood; score: number } | null = null
+  for (const food of foods) {
+    if (excludeId && food.id === excludeId) continue
+    const candNorm = normalizeQuery(food.name)
+    if (!candNorm) continue
+    let score = 0
+    if (candNorm === norm) {
+      score = 1
+    } else if (norm.length >= 4 && (candNorm.includes(norm) || norm.includes(candNorm))) {
+      score = 0.85
+    } else if (tokens.size > 0) {
+      const candTokens = new Set(candNorm.split(' ').filter((t) => t.length >= 2))
+      let shared = 0
+      for (const t of tokens) {
+        if (candTokens.has(t)) shared += 1
+      }
+      const union = new Set([...tokens, ...candTokens]).size
+      if (union > 0) score = shared / union
+    }
+    if (score >= 0.65 && (!best || score > best.score)) {
+      best = { food, score }
+    }
+  }
+  return best?.food ?? null
 }
 
 export function CustomFoodSheet({
@@ -20,6 +57,7 @@ export function CustomFoodSheet({
   userId,
   initialName = '',
   editingFood = null,
+  existingFoods = [],
   onClose,
   onSaved,
 }: CustomFoodSheetProps) {
@@ -36,6 +74,7 @@ export function CustomFoodSheet({
           userId={userId}
           initialName={initialName}
           editingFood={editingFood}
+          existingFoods={existingFoods}
           onClose={onClose}
           onSaved={onSaved}
         />
@@ -48,12 +87,14 @@ function CustomFoodForm({
   userId,
   initialName,
   editingFood,
+  existingFoods,
   onClose,
   onSaved,
 }: {
   userId: string
   initialName: string
   editingFood: DietFood | null
+  existingFoods: readonly DietFood[]
   onClose: () => void
   onSaved: (food: DietFood) => void
 }) {
@@ -91,6 +132,11 @@ function CustomFoodForm({
 
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+
+  const similarFood = useMemo(
+    () => (editingFood ? null : findSimilarFood(name, existingFoods)),
+    [editingFood, existingFoods, name],
+  )
 
   const handleSave = async () => {
     if (saving) return
@@ -153,6 +199,30 @@ function CustomFoodForm({
           className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] px-3.5 py-2.5 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
         />
       </label>
+
+      {similarFood && (
+        <div
+          role="status"
+          className="flex items-start gap-2 rounded-xl border border-[var(--warn)]/30 bg-[var(--warn-soft)] px-3 py-2 text-[11px] text-[var(--warn)]"
+        >
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <div className="min-w-0 flex-1">
+            <p className="font-medium leading-snug">
+              Similar food exists: <span className="font-semibold">{similarFood.name}</span>
+            </p>
+            <p className="mt-0.5 opacity-85">
+              Use the existing item ({Math.round(similarFood.per_100g.calories ?? 0)} kcal/100g) or save anyway.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="shrink-0 rounded-lg bg-[var(--surface)] px-2 py-1 text-[10px] font-semibold text-[var(--text-primary)]"
+          >
+            Close
+          </button>
+        </div>
+      )}
 
       <label className="block">
         <span className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
