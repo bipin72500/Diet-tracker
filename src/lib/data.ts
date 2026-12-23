@@ -816,7 +816,6 @@ export async function resetUserAccountData(
     'diet_default_plans',
     'diet_recipes',
     'diet_foods',
-    'diet_scan_usage',
     'diet_scan_memory',
   ] as const
 

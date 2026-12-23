@@ -23,6 +23,11 @@ import {
   scaleNutritionLabel,
 } from '../src/lib/scanMatcher.ts'
 import { applyLocalPatch } from '../src/lib/scanPatcher.ts'
+import {
+  getServerQuotaDate,
+  validatePatchResult,
+  validateScanResult,
+} from '../netlify/functions/scan-meal.ts'
 
 const sampleFoods = [
   {
@@ -317,4 +322,89 @@ const baseCtx = {
   console.log('PASS 7: nutrition_label per_serving <-> per_100g scaling')
 }
 
-console.log('\nAll 7 Phase 5 scan verification checks PASSED.')
+// 8. Server-side Asia/Kolkata quota date (UTC->IST midnight rollover)
+{
+  // 2026-12-22T20:00:00Z == 2026-12-23T01:30:00+05:30 (IST)
+  const istRollover = getServerQuotaDate(new Date('2026-12-22T20:00:00.000Z'))
+  assert.equal(istRollover, '2026-12-23', 'Expected Asia/Kolkata next-day date after 18:30 UTC')
+  assert.match(getServerQuotaDate(), /^\d{4}-\d{2}-\d{2}$/)
+  console.log('PASS 8: Server-side Asia/Kolkata quota date rollover')
+}
+
+// 9. Strict runtime validation of AI scan responses
+{
+  assert.equal(validateScanResult(null), null)
+  assert.equal(validateScanResult({ detected_mode: 'barcode' }), null)
+  assert.equal(validateScanResult({ detected_mode: 'plate', plate_items: [] }), null)
+  assert.equal(validateScanResult({ detected_mode: 'nutrition_label', label_data: null }), null)
+  assert.equal(validateScanResult({ detected_mode: 'diet_chart', chart_items: [] }), null)
+
+  const validated = validateScanResult({
+    detected_mode: 'plate',
+    summary: 'Dal roti plate',
+    scale_grams: -5,
+    plate_items: [
+      { raw_name: '', estimated_qty: 1 }, // dropped: empty name
+      {
+        raw_name: 'Roti',
+        estimated_qty: 2,
+        estimated_grams: 70,
+        pin_x: 150, // clamped to 100
+        pin_y: -10, // clamped to 0
+        visual_state: 'bogus', // fallback to cooked
+        oil_cue: 'extreme', // fallback to none
+        fallback_per_100g: { calories: -100, protein_g: NaN, carbs_g: 50, fat_g: 2, fiber_g: 8 },
+      },
+    ],
+    clarifications: [
+      { id: 'c1', component_id: 'p1', question: 'Q?', default_option_id: 'missing', options: [{ id: 'o1', label: 'A', swap_query: 'roti' }] }, // dropped: < 2 options
+      {
+        id: 'c2',
+        component_id: 'p2',
+        question: 'Whole or white?',
+        default_option_id: 'o2',
+        options: [
+          { id: 'o1', label: 'Whole egg', swap_query: 'boiled egg' },
+          { id: 'o2', label: 'Egg white', swap_query: 'egg white' },
+        ],
+      },
+    ],
+  })
+  assert.ok(validated)
+  assert.equal(validated.scale_grams, null)
+  assert.equal(validated.plate_items.length, 1)
+  assert.equal(validated.plate_items[0].pin_x, 100)
+  assert.equal(validated.plate_items[0].pin_y, 0)
+  assert.equal(validated.plate_items[0].visual_state, 'cooked')
+  assert.equal(validated.plate_items[0].oil_cue, 'none')
+  assert.equal(validated.plate_items[0].fallback_per_100g.calories, 0)
+  assert.equal(validated.plate_items[0].fallback_per_100g.protein_g, 0)
+  assert.equal(validated.clarifications.length, 1)
+  assert.equal(validated.clarifications[0].default_option_id, 'o2')
+  console.log('PASS 9: Strict runtime validation & clamping on scan AI payloads')
+}
+
+// 10. Strict runtime validation of AI patch responses
+{
+  assert.equal(validatePatchResult(null), null)
+  assert.equal(validatePatchResult({ ops: 'not-an-array' }), null)
+
+  const patch = validatePatchResult({
+    summary: 'Adjusted roti & oil',
+    ops: [
+      { type: 'add_qty', id: 'p1', value: 1 },
+      { type: 'set_origin', id: 'p2', value: 'outside' },
+      { type: 'set_origin', id: 'p2', value: 'mars' }, // dropped
+      { type: 'swap', id: 'p3', value: '' }, // dropped
+      { type: 'delete_db', id: 'p1', value: 1 }, // dropped
+      { type: 'set_oil', id: 'p2', value: NaN }, // dropped
+      { type: 'remove', id: 'p4', value: null },
+    ],
+  })
+  assert.ok(patch)
+  assert.equal(patch.ops.length, 3)
+  assert.deepEqual(patch.ops.map((o) => o.type), ['add_qty', 'set_origin', 'remove'])
+  console.log('PASS 10: Strict runtime validation on patch AI payloads')
+}
+
+console.log('\nAll 10 Phase 5 & quota-security verification checks PASSED.')

@@ -75,7 +75,7 @@ function ResetDataForm({
             <ul className="list-disc space-y-0.5 pl-4 text-[11px] opacity-95">
               <li>All meal entries &amp; daily logs</li>
               <li>Default meal plans &amp; saved recipes</li>
-              <li>Personal/cached foods &amp; scan memory/usage</li>
+              <li>Personal/cached foods &amp; learned scan memory</li>
               {includeProfile && <li>Profile stats, targets &amp; smart defaults</li>}
             </ul>
           </div>
@@ -85,8 +85,8 @@ function ResetDataForm({
       <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface-subtle)] p-3.5 text-xs text-[var(--text-secondary)]">
         <p className="font-semibold text-[var(--text-primary)]">Kept completely safe:</p>
         <p className="mt-1 text-[11px]">
-          Your login account, invite allowlist, the 124 global Indian starter foods,
-          and all non-diet IronLog workout data.
+          Your login account, invite allowlist, daily scan quota history, the 124
+          global Indian starter foods, and all non-diet IronLog workout data.
         </p>
       </div>
 

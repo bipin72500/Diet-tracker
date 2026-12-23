@@ -596,7 +596,6 @@ export function AppShell({ session }: AppShellProps) {
           setFoods((prev) => prev.filter((f) => f.user_id === null))
           setRecentFreq({})
           setScanMemory([])
-          setScansUsedToday(0)
           if (includedProfile) setProfile(null)
           setSelectedDate(getLocalDateKey())
           setActiveTab('today')
